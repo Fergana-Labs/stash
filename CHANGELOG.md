@@ -5,6 +5,11 @@ everything before it is captured in git history (`git log`), not here.
 
 ## Unreleased
 
+- Developer wiki curation keeps up with busy accounts. A curator now makes up
+  to 48 passes a day instead of 8, and its allowance of automatic catch-up
+  passes renews in time for each daily run; before, every other day got a
+  single pass.
+
 - Developer wiki catch-up runs continue only when the previous batch stopped at
   its input budget, not whenever new input arrived during the run. Scheduled
   runs are no longer skipped when a worker starts before the scheduler releases

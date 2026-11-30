@@ -24,9 +24,17 @@ logger = logging.getLogger(__name__)
 
 # Each pass keeps the existing event and time limits. Queue the next pass
 # separately so a busy developer account does not wait another day for its
-# next 500 inputs, or monopolize one worker indefinitely. In addition to this
-# per-chain bound, executions share seven automatic continuations per 24h.
-CURATOR_CATCHUP_PASSES = 8
+# next batch, or monopolize one worker indefinitely. In addition to this
+# per-chain bound, executions share CURATOR_CATCHUP_PASSES - 1 automatic
+# continuations per allowance window (agent_service.CATCHUP_WINDOW_HOURS).
+#
+# Sized from the busiest developer account in November 2026: a pass reads at
+# most 200,000 characters (scoped_curation_service._MAX_INPUT_CHARS) and that
+# account's sessions add 2-5 million characters each weekday, so 8 passes a
+# day (1.6 million characters) fell 18 days behind. 48 passes read up to 9.6
+# million characters a day: the busiest day needs 27, and the rest works
+# through a backlog.
+CURATOR_CATCHUP_PASSES = 48
 
 
 def _is_due(cron: str, last_run: datetime | None, now: datetime) -> bool:

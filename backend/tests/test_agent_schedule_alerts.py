@@ -518,7 +518,7 @@ async def test_failed_without_message_is_not_reported_as_stuck(client, pool, mon
 
 
 @pytest.mark.asyncio
-async def test_catchup_budget_is_atomic_shared_and_expires_after_24_hours(client, pool):
+async def test_catchup_budget_is_atomic_shared_and_renews_for_the_next_daily_run(client, pool):
     import asyncio
 
     user_id = await _register(client)
@@ -529,8 +529,16 @@ async def test_catchup_budget_is_atomic_shared_and_expires_after_24_hours(client
     await agent_service.mark_run(agent["id"])
     await agent_service.mark_run(agent["id"], metered=False)
     assert not await agent_service.claim_catchup(agent["id"], 7)
+    # Still the same day: the allowance stays used up.
     await pool.execute(
-        "UPDATE agents SET catchup_window_started=now()-interval '25 hours' WHERE id=$1",
+        "UPDATE agents SET catchup_window_started=now()-interval '19 hours' WHERE id=$1",
+        agent["id"],
+    )
+    assert not await agent_service.claim_catchup(agent["id"], 7)
+    # The next daily run's first pass can finish a few minutes earlier than
+    # yesterday's did; the allowance must already be renewed by then.
+    await pool.execute(
+        "UPDATE agents SET catchup_window_started=now()-interval '23 hours 55 minutes' WHERE id=$1",
         agent["id"],
     )
     assert await agent_service.claim_catchup(agent["id"], 7)
@@ -612,7 +620,9 @@ async def test_exhausted_shared_catchup_allowance_never_starts_model(
     user_id = await _register(client)
     agent = await _make_curator(user_id, curated_hours_ago=72, last_run_error="Earlier error")
     await pool.execute(
-        "UPDATE agents SET catchup_window_started=now(),catchup_runs=7 WHERE id=$1", agent["id"]
+        "UPDATE agents SET catchup_window_started=now(),catchup_runs=$2 WHERE id=$1",
+        agent["id"],
+        agent_schedules.CURATOR_CATCHUP_PASSES - 1,
     )
 
     async def workspace(_):
