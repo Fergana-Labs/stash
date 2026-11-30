@@ -20,6 +20,9 @@ const agentUserAgent = "^(?!.*[Mm]ozilla).+";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Serve original assets. package.json gives Next's optional sharp dependency
+  // an empty version range so npm skips its native and WebAssembly libraries.
+  images: { unoptimized: true },
   // Dev StrictMode double-mounts effects, which makes the collaboration editor
   // open → close → reopen its WebSocket on every load (slow, flaky first paint).
   // Production never double-mounts; turning it off keeps dev in parity.
@@ -34,15 +37,6 @@ const nextConfig: NextConfig = {
   experimental: {
     middlewareClientMaxBodySize: "100mb",
     proxyTimeout: 120_000,
-  },
-  async redirects() {
-    return [
-      {
-        source: "/reward-models/traces",
-        destination: "/reward-models",
-        permanent: false,
-      },
-    ];
   },
   async rewrites() {
     return {
@@ -116,10 +110,6 @@ const nextConfig: NextConfig = {
         {
           source: "/api/v1/:path*",
           destination: `${backend}/api/v1/:path*`,
-        },
-        {
-          source: "/mcp/intuitions",
-          destination: `${backend}/mcp/intuitions`,
         },
         {
           source: "/skill/:path*",

@@ -14,12 +14,17 @@ from backend.services import end_user_service, source_service
 from backend.services import scoped_curation_service as curation
 
 from .conftest import unique_name
+from .shared_wiki_helpers import approve_fixture_pages
 from .test_developer_platform import _developer, _event, _mint_workspace_key, _push
 from .test_permissions import _auth
 
 
 @pytest_asyncio.fixture
-async def dataset(client, pool):
+async def dataset(client, pool, monkeypatch):
+    async def approve(**kwargs):
+        return curation.shared_wiki_privacy.PrivacyReview(approved=True, issues=[])
+
+    monkeypatch.setattr(curation.shared_wiki_privacy.llm, "complete_structured", approve)
     api_key, _, workspace = await _developer(client)
     key = await _mint_workspace_key(client, api_key, workspace)
     events = [
@@ -91,6 +96,8 @@ async def dataset(client, pool):
 
 
 async def scope(data, purpose, user="public"):
+    async with curation.get_pool().acquire() as conn:
+        await approve_fixture_pages(conn, data.workspace)
     if purpose == "shared":
         destination = data.workspace["external_wiki_folder_id"]
         users = [data.users["public"]["id"]]
@@ -144,16 +151,17 @@ async def test_private_curator_reads_own_material_and_shared_knowledge_only(data
             "write_page", {"page_id": str(page), "title": "Leak", "content": "SECRET"}
         )
         assert "outside" in denied["error"]
-    with pytest.raises(ValidationError):
-        await private.tool(
-            "write_page",
-            {
-                "page_id": None,
-                "title": "Leak",
-                "content": "SECRET",
-                "folder_id": str(dataset.workspace["external_wiki_folder_id"]),
-            },
-        )
+    denied = await private.tool(
+        "write_page",
+        {
+            "page_id": None,
+            "title": "Leak",
+            "content": "SECRET",
+            "folder_id": str(dataset.workspace["external_wiki_folder_id"]),
+        },
+    )
+    assert "Invalid tool arguments" in denied["error"]
+    assert denied["fields"][0]["field"] == "folder_id"
 
 
 @pytest.mark.asyncio
@@ -422,6 +430,236 @@ async def test_denied_lookup_is_an_explicit_tool_error_without_protected_content
     result = requests[1]["messages"][-1]["content"][0]
     assert result["is_error"] and "unavailable" in result["content"]
     assert "SECRET_TRANSCRIPT" not in json.dumps(requests)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["edit_page", "write_page"])
+async def test_model_corrects_malformed_page_id_without_aborting_scope(
+    dataset, pool, monkeypatch, sprite_exec, tool_name
+):
+    from anthropic.types import TextBlock, ToolUseBlock
+
+    shared = await scope(dataset, "shared")
+    calls = 0
+
+    async def create(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            result = kwargs["messages"][-1]["content"][0]
+            assert result["is_error"]
+            assert "page_id" in result["content"] and "UUID" in result["content"]
+            assert await pool.fetchval("SELECT count(*) FROM page_edits") == 0
+        if calls <= 2:
+            arguments = (
+                {"old_text": "ALLOWED_SHARED_KNOWLEDGE", "new_text": "Corrected knowledge"}
+                if tool_name == "edit_page"
+                else {"title": "Index", "content": "Corrected knowledge"}
+            )
+            return SimpleNamespace(
+                stop_reason="tool_use",
+                content=[
+                    ToolUseBlock(
+                        type="tool_use",
+                        id=f"edit-{calls}",
+                        name=tool_name,
+                        input={
+                            "page_id": "d792f10c-d6ac40fe-a73d-f5a2e493a3df"
+                            if calls == 1
+                            else str(dataset.shared),
+                            **arguments,
+                        },
+                    )
+                ],
+            )
+        assert not kwargs["messages"][-1]["content"][0]["is_error"]
+        return SimpleNamespace(
+            stop_reason="end_turn", content=[TextBlock(type="text", text="Done.")]
+        )
+
+    monkeypatch.setattr(
+        curation.llm,
+        "_get_client",
+        lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+    )
+    assert await curation.run_scope(shared, None) == "Done."
+    assert calls == 3
+    assert await pool.fetchval("SELECT count(*) FROM page_edits") == 1
+    assert (
+        await pool.fetchval("SELECT content_markdown FROM pages WHERE id=$1", dataset.shared)
+        == "Corrected knowledge"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "arguments", "field"),
+    [
+        ("search_documents", {"query": "", "offset": -1}, "offset"),
+        ("read_document", {}, "document_id"),
+        ("edit_page", {"page_id": "bad", "old_text": "old", "new_text": "new"}, "page_id"),
+        ("write_page", {"page_id": None, "title": "", "content": "SECRET"}, "title"),
+    ],
+)
+async def test_invalid_tool_arguments_return_errors_without_writes(
+    dataset, pool, name, arguments, field
+):
+    shared = await scope(dataset, "shared")
+    result = await shared.tool(name, arguments)
+    assert "Invalid tool arguments" in result["error"]
+    assert any(error["field"] == field for error in result["fields"])
+    assert "SECRET" not in json.dumps(result)
+    assert await pool.fetchval("SELECT count(*) FROM page_edits") == 0
+    assert "documents" in await shared.tool("search_documents", {"query": ""})
+
+
+@pytest.mark.asyncio
+async def test_invalid_tool_arguments_do_not_mask_revoked_permissions(dataset):
+    shared = await scope(dataset, "shared")
+    await end_user_service.update_end_user(dataset.users["public"]["id"], share_wiki=False)
+    with pytest.raises(PermissionError):
+        await shared.tool("edit_page", {"page_id": "bad"})
+
+
+@pytest.mark.asyncio
+async def test_tool_argument_recovery_does_not_swallow_internal_validation_failure(
+    dataset, monkeypatch
+):
+    shared = await scope(dataset, "shared")
+
+    async def broken_write(*args, **kwargs):
+        curation.Search.model_validate({"query": []})
+
+    monkeypatch.setattr(shared, "write", broken_write)
+    with pytest.raises(ValidationError):
+        await shared.tool("write_page", {"page_id": None, "title": "Valid", "content": "Valid"})
+
+
+@pytest.mark.asyncio
+async def test_repeated_invalid_arguments_still_exhaust_the_turn_limit(
+    dataset, monkeypatch, sprite_exec
+):
+    from anthropic.types import ToolUseBlock
+
+    calls = 0
+
+    async def create(**kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(
+            stop_reason="tool_use",
+            content=[
+                ToolUseBlock(type="tool_use", id=f"bad-{calls}", name="read_document", input={})
+            ],
+        )
+
+    monkeypatch.setattr(curation, "_MAX_TURNS", 2)
+    monkeypatch.setattr(
+        curation.llm,
+        "_get_client",
+        lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+    )
+    with pytest.raises(RuntimeError, match="exhausted its tool turns"):
+        await curation.run_scope(await scope(dataset, "shared"), None)
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty_text", [None, " \n\t"])
+async def test_empty_completion_continues_without_replaying_saved_write(
+    dataset, pool, monkeypatch, sprite_exec, empty_text
+):
+    from anthropic.types import TextBlock, ToolUseBlock
+
+    calls = 0
+
+    async def create(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return SimpleNamespace(
+                stop_reason="tool_use",
+                content=[
+                    ToolUseBlock(
+                        type="tool_use",
+                        id="saved-edit",
+                        name="edit_page",
+                        input={
+                            "page_id": str(dataset.shared),
+                            "old_text": "ALLOWED_SHARED_KNOWLEDGE",
+                            "new_text": "Saved knowledge",
+                        },
+                    )
+                ],
+            )
+        if calls == 2:
+            assert not kwargs["messages"][-1]["content"][0]["is_error"]
+            return SimpleNamespace(
+                stop_reason="end_turn",
+                content=[] if empty_text is None else [TextBlock(type="text", text=empty_text)],
+            )
+        assert calls == 3
+        messages = kwargs["messages"]
+        assert messages[-1]["role"] == "user"
+        assert "summary" in messages[-1]["content"]
+        assert messages[-2]["content"][0]["tool_use_id"] == "saved-edit"
+        assert all(message["content"] for message in messages)
+        assert await pool.fetchval("SELECT count(*) FROM page_edits") == 1
+        return SimpleNamespace(
+            stop_reason="end_turn", content=[TextBlock(type="text", text="Updated wiki.")]
+        )
+
+    monkeypatch.setattr(
+        curation.llm,
+        "_get_client",
+        lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+    )
+    assert await curation.run_scope(await scope(dataset, "shared"), None) == "Updated wiki."
+    assert calls == 3
+    assert await pool.fetchval("SELECT count(*) FROM page_edits") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn_limit", [1, 40])
+async def test_empty_completion_retry_is_bounded(dataset, monkeypatch, sprite_exec, turn_limit):
+    calls = 0
+
+    async def create(**kwargs):
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(stop_reason="end_turn", content=[])
+
+    monkeypatch.setattr(curation, "_MAX_TURNS", turn_limit)
+    monkeypatch.setattr(
+        curation.llm,
+        "_get_client",
+        lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+    )
+    error = RuntimeError if turn_limit == 1 else ValueError
+    with pytest.raises(error, match="exhausted its tool turns|no completion summary"):
+        await curation.run_scope(await scope(dataset, "shared"), None)
+    assert calls == min(turn_limit, 2)
+
+
+@pytest.mark.asyncio
+async def test_empty_completion_does_not_retry_after_optout(dataset, monkeypatch, sprite_exec):
+    shared = await scope(dataset, "shared")
+    calls = 0
+
+    async def create(**kwargs):
+        nonlocal calls
+        calls += 1
+        await end_user_service.update_end_user(dataset.users["public"]["id"], share_wiki=False)
+        return SimpleNamespace(stop_reason="end_turn", content=[])
+
+    monkeypatch.setattr(
+        curation.llm,
+        "_get_client",
+        lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+    )
+    with pytest.raises(PermissionError, match="permissions changed"):
+        await curation.run_scope(shared, None)
+    assert calls == 1
 
 
 @pytest.mark.asyncio
@@ -1252,8 +1490,9 @@ async def test_large_files_and_sources_resume_without_skipping_or_unbounded_inpu
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["exception", "empty_completion"])
 async def test_cursor_is_committed_only_after_all_scopes_succeed(
-    dataset, pool, monkeypatch, sprite_exec
+    dataset, pool, monkeypatch, sprite_exec, failure
 ):
     from backend.services import agent_service, sprite_agent_service
 
@@ -1269,6 +1508,7 @@ async def test_cursor_is_committed_only_after_all_scopes_succeed(
         seen.append(scope)
         return "Curated supplied chunk."
 
+    real_run_scope = curation.run_scope
     monkeypatch.setattr(curation, "run_scope", completed)
     agent = await agent_service.get_agent_by_id(UUID(agent["id"]))
     await sprite_agent_service.run_scheduled(agent, "chunk-one")
@@ -1279,9 +1519,26 @@ async def test_cursor_is_committed_only_after_all_scopes_succeed(
     async def failed(*args):
         raise RuntimeError("Model unavailable")
 
-    monkeypatch.setattr(curation, "run_scope", failed)
-    with pytest.raises(ExceptionGroup):
+    if failure == "empty_completion":
+
+        async def create(**kwargs):
+            return SimpleNamespace(stop_reason="end_turn", content=[])
+
+        monkeypatch.setattr(curation, "run_scope", real_run_scope)
+        monkeypatch.setattr(
+            curation.llm,
+            "_get_client",
+            lambda: SimpleNamespace(messages=SimpleNamespace(create=create)),
+        )
+    else:
+        monkeypatch.setattr(curation, "run_scope", failed)
+    with pytest.raises(ExceptionGroup) as errors:
         await sprite_agent_service.run_scheduled(before, "chunk-two")
+    if failure == "empty_completion":
+        assert all(
+            isinstance(error, ValueError) and "no completion summary" in str(error)
+            for error in errors.value.exceptions
+        )
     after = await agent_service.get_agent_by_id(UUID(agent["id"]))
     assert (after["curated_through"], after["curation_cursor"]) == (
         before["curated_through"],
