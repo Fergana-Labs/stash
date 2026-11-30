@@ -22,19 +22,19 @@ from ._celery_helpers import run_async
 
 logger = logging.getLogger(__name__)
 
-# Each pass keeps the existing event and time limits. Queue the next pass
-# separately so a busy developer account does not wait another day for its
-# next batch, or monopolize one worker indefinitely. In addition to this
-# per-chain bound, executions share CURATOR_CATCHUP_PASSES - 1 automatic
-# continuations per allowance window (agent_service.CATCHUP_WINDOW_HOURS).
+# Each pass keeps the existing event and time limits. A pass that stopped at
+# its input budget queues the next pass as a separate task, so a busy developer
+# account keeps going until it has read everything waiting instead of holding
+# one worker for hours or waiting another day.
 #
-# Sized from the busiest developer account in November 2026: a pass reads at
-# most 200,000 characters (scoped_curation_service._MAX_INPUT_CHARS) and that
-# account's sessions add 2-5 million characters each weekday, so 8 passes a
-# day (1.6 million characters) fell 18 days behind. 48 passes read up to 9.6
-# million characters a day: the busiest day needs 27, and the rest works
-# through a backlog.
-CURATOR_CATCHUP_PASSES = 48
+# There is no cap on the number of passes. A cap below an account's daily input
+# leaves it permanently behind: in November 2026 the busiest developer account
+# added 2-5 million characters each weekday, a pass reads at most 200,000
+# (scoped_curation_service._MAX_INPUT_CHARS), and a cap of 8 passes a day left
+# its wiki 18 days stale. The chain ends by itself, because
+# _queue_curator_catchup only continues after a pass that succeeded, moved the
+# watermark or cursor forward, and left input waiting. alert_stale_curators
+# reports an account that still falls behind.
 
 
 def _is_due(cron: str, last_run: datetime | None, now: datetime) -> bool:
@@ -64,17 +64,17 @@ def run_curator_now(
     agent_id: str,
     full_history: bool = False,
     metered: bool = True,
-    catchup_remaining: int = CURATOR_CATCHUP_PASSES - 1,
+    # Ignored. Passes queued by a release that still counted them send it.
+    catchup_remaining: int | None = None,
     catchup: bool = False,
 ) -> None:
-    run_async(_run_curator_now(UUID(agent_id), full_history, metered, catchup_remaining, catchup))
+    run_async(_run_curator_now(UUID(agent_id), full_history, metered, catchup))
 
 
 async def _run_curator_now(
     agent_id: UUID,
     full_history: bool = False,
     metered: bool = True,
-    catchup_remaining: int = CURATOR_CATCHUP_PASSES - 1,
     catchup: bool = False,
 ) -> None:
     """A user-requested curator run: same execution as the daily tick, minus
@@ -98,9 +98,7 @@ async def _run_curator_now(
     try:
         async with _run_lock(agent, workspace):
             agent = await agent_service.get_agent_by_id(agent_id)
-            await _run_curator_locked(
-                agent, workspace, full_history, metered, catchup_remaining, catchup
-            )
+            await _run_curator_locked(agent, workspace, full_history, metered, catchup)
     except sprite_agent_service.TurnInProgress:
         # Only the scoped lock above means "busy". A personal curator's own
         # turn lock fails inside the run, which already recorded the failure.
@@ -148,7 +146,7 @@ async def _pending_input(agent: dict, workspace) -> bool:
     return await curation_service.has_changes_since(owner, owner, agent["curated_through"])
 
 
-async def _run_curator_locked(agent, workspace, full_history, metered, catchup_remaining, catchup):
+async def _run_curator_locked(agent, workspace, full_history, metered, catchup):
     from ..services import (
         agent_service,
         billing_service,
@@ -166,8 +164,6 @@ async def _run_curator_locked(agent, workspace, full_history, metered, catchup_r
         await scoped_curation_service.require_run_auth(agent, workspace=workspace)
         owner = UUID(str(agent["user_id"]))
         if not await billing_service.is_pro(owner) or not await _pending_input(agent, workspace):
-            return
-        if not await agent_service.claim_catchup(agent_id, CURATOR_CATCHUP_PASSES - 1):
             return
     if full_history:
         agent = {**agent, "curated_through": None, "curation_cursor": {}}
@@ -189,7 +185,7 @@ async def _run_curator_locked(agent, workspace, full_history, metered, catchup_r
             return
         await agent_service.mark_run_failed(agent_id, str(e), metered=metered)
         raise
-    await _dispatch_curator_catchup(agent, now, catchup_remaining, workspace=workspace)
+    await _dispatch_curator_catchup(agent, now, workspace=workspace)
 
 
 async def _skip_busy_curator(agent_id: UUID, *, metered: bool) -> None:
@@ -207,13 +203,13 @@ _WORKSPACE_UNSET = object()
 
 
 async def _dispatch_curator_catchup(
-    agent: dict, run_started: datetime, remaining: int, *, workspace=_WORKSPACE_UNSET
+    agent: dict, run_started: datetime, *, workspace=_WORKSPACE_UNSET
 ) -> None:
     """A dispatch failure must not undo a successfully completed batch."""
     from ..services import alert_service
 
     try:
-        await _queue_curator_catchup(agent, run_started, remaining, workspace=workspace)
+        await _queue_curator_catchup(agent, run_started, workspace=workspace)
     except Exception:
         logger.exception("agent schedule: catch-up dispatch failed for agent %s", agent["id"])
         await alert_service.send_alert(
@@ -223,13 +219,13 @@ async def _dispatch_curator_catchup(
 
 
 async def _queue_curator_catchup(
-    agent: dict, run_started: datetime, remaining: int, *, workspace=_WORKSPACE_UNSET
+    agent: dict, run_started: datetime, *, workspace=_WORKSPACE_UNSET
 ) -> None:
     from ..services import agent_service, billing_service, scoped_curation_service
 
     if workspace is _WORKSPACE_UNSET:
         workspace = await scoped_curation_service.workspace_for_agent(agent)
-    if remaining <= 0 or workspace is None:
+    if workspace is None:
         return
     current = await agent_service.get_agent_by_id(UUID(str(agent["id"])))
     through = current["curated_through"]
@@ -252,11 +248,12 @@ async def _queue_curator_catchup(
         return
     if not await _pending_input(current, workspace):
         return
-    # Only successful, advancing, bounded batches can continue. No retry
-    # chain on failure or permission revocation, and no paid personal runs.
+    # Only successful, advancing batches that stopped at their input budget
+    # can continue. No retry chain on failure or permission revocation, and no
+    # paid personal runs.
     run_curator_now.apply_async(
         args=[str(agent["id"])],
-        kwargs={"metered": False, "catchup_remaining": remaining - 1, "catchup": True},
+        kwargs={"metered": False, "catchup": True},
         countdown=15,
     )
 
@@ -450,7 +447,7 @@ async def _run_scheduled_locked(agent, stamp, workspace):
             f"Scheduled agent run failed: {agent['name']!r} for {email}: {str(e)[:300]}"
         )
     else:
-        await _dispatch_curator_catchup(agent, now, CURATOR_CATCHUP_PASSES - 1, workspace=workspace)
+        await _dispatch_curator_catchup(agent, now, workspace=workspace)
 
 
 # Pending input older than this is stale even when individual batches succeed.

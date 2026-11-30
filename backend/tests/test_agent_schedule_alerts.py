@@ -158,11 +158,9 @@ async def test_successful_but_backlogged_curator_still_alerts(client, pool, monk
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "mode",
-    ["progress", "caught_up", "drained", "no_progress", "paused", "exhausted", "failed", "free"],
+    ["progress", "caught_up", "drained", "no_progress", "paused", "failed", "free"],
 )
-async def test_scoped_curator_catchup_is_bounded_and_requires_progress(
-    client, pool, monkeypatch, mode
-):
+async def test_scoped_curator_catchup_requires_progress(client, pool, monkeypatch, mode):
     from backend.services import billing_service, scoped_curation_service
 
     user_id = await _register(client)
@@ -205,12 +203,12 @@ async def test_scoped_curator_catchup_is_bounded_and_requires_progress(
     monkeypatch.setattr(
         agent_schedules.run_curator_now, "apply_async", lambda **kw: queued.append(kw)
     )
-    await agent_schedules._queue_curator_catchup(agent, started, 0 if mode == "exhausted" else 2)
+    await agent_schedules._queue_curator_catchup(agent, started)
     if mode == "progress":
         assert queued == [
             {
                 "args": [str(agent["id"])],
-                "kwargs": {"metered": False, "catchup_remaining": 1, "catchup": True},
+                "kwargs": {"metered": False, "catchup": True},
                 "countdown": 15,
             }
         ]
@@ -518,34 +516,6 @@ async def test_failed_without_message_is_not_reported_as_stuck(client, pool, mon
 
 
 @pytest.mark.asyncio
-async def test_catchup_budget_is_atomic_shared_and_renews_for_the_next_daily_run(client, pool):
-    import asyncio
-
-    user_id = await _register(client)
-    agent = await agent_service.get_or_create_curator(user_id)
-    claims = await asyncio.gather(*(agent_service.claim_catchup(agent["id"], 7) for _ in range(20)))
-    assert sum(claims) == 7
-    # Starting other manual/scheduled/first-day runs cannot reset this allowance.
-    await agent_service.mark_run(agent["id"])
-    await agent_service.mark_run(agent["id"], metered=False)
-    assert not await agent_service.claim_catchup(agent["id"], 7)
-    # Still the same day: the allowance stays used up.
-    await pool.execute(
-        "UPDATE agents SET catchup_window_started=now()-interval '19 hours' WHERE id=$1",
-        agent["id"],
-    )
-    assert not await agent_service.claim_catchup(agent["id"], 7)
-    # The next daily run's first pass can finish a few minutes earlier than
-    # yesterday's did; the allowance must already be renewed by then.
-    await pool.execute(
-        "UPDATE agents SET catchup_window_started=now()-interval '23 hours 55 minutes' WHERE id=$1",
-        agent["id"],
-    )
-    assert await agent_service.claim_catchup(agent["id"], 7)
-    assert await pool.fetchval("SELECT catchup_runs FROM agents WHERE id=$1", agent["id"]) == 1
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("trigger", ["manual", "beat"])
 async def test_busy_attempt_does_not_erase_previous_status_or_consume_tick(
     client, pool, monkeypatch, sprite_exec, trigger
@@ -607,23 +577,19 @@ async def test_catchup_uses_pending_input_not_outer_task_start_time(client, pool
     monkeypatch.setattr(
         agent_schedules.run_curator_now, "apply_async", lambda **kw: queued.append(kw)
     )
-    await agent_schedules._queue_curator_catchup(agent, started, 2, workspace={"id": uuid.uuid4()})
+    await agent_schedules._queue_curator_catchup(agent, started, workspace={"id": uuid.uuid4()})
     assert len(queued) == 1
 
 
 @pytest.mark.asyncio
-async def test_exhausted_shared_catchup_allowance_never_starts_model(
-    client, pool, monkeypatch, sprite_exec
-):
+async def test_catchup_passes_are_not_capped(client, pool, monkeypatch):
+    """A backlog needing far more than a day's worth of passes keeps going, and
+    a pass queued by a release that still counted passes is accepted."""
     from backend.services import billing_service, scoped_curation_service
 
     user_id = await _register(client)
-    agent = await _make_curator(user_id, curated_hours_ago=72, last_run_error="Earlier error")
-    await pool.execute(
-        "UPDATE agents SET catchup_window_started=now(),catchup_runs=$2 WHERE id=$1",
-        agent["id"],
-        agent_schedules.CURATOR_CATCHUP_PASSES - 1,
-    )
+    agent = await _make_curator(user_id, curated_hours_ago=72, last_run_error=None)
+    backlog = 200
 
     async def workspace(_):
         return {"id": uuid.uuid4()}
@@ -631,18 +597,50 @@ async def test_exhausted_shared_catchup_allowance_never_starts_model(
     async def yes(*args, **kwargs):
         return True
 
-    async def forbidden(*args, **kwargs):
-        pytest.fail("Exhausted catch-up budget must stop before execution")
+    async def pending(*args):
+        return backlog > 0
+
+    async def turn(current, stamp, ws):
+        nonlocal backlog
+        backlog -= 1
+        through = current["curated_through"] + timedelta(seconds=1)
+        await pool.execute(
+            "UPDATE agents SET curated_through=$2,curation_cursor=$3 WHERE id=$1",
+            current["id"],
+            through,
+            {"since": through.isoformat()} if backlog else {},
+        )
 
     monkeypatch.setattr(scoped_curation_service, "workspace_for_agent", workspace)
     monkeypatch.setattr(scoped_curation_service, "require_run_auth", yes)
     monkeypatch.setattr(billing_service, "is_pro", yes)
-    monkeypatch.setattr(agent_schedules, "_pending_input", yes)
-    monkeypatch.setattr(agent_schedules, "_run_turn", forbidden)
-    before = await agent_service.get_agent_by_id(agent["id"])
-    await agent_schedules._run_curator_now(agent["id"], metered=False, catchup=True)
-    after = await agent_service.get_agent_by_id(agent["id"])
-    assert after == before
+    monkeypatch.setattr(agent_schedules, "_pending_input", pending)
+    monkeypatch.setattr(agent_schedules, "_run_turn", turn)
+    queued = []
+    monkeypatch.setattr(
+        agent_schedules.run_curator_now, "apply_async", lambda **kw: queued.append(kw)
+    )
+    await agent_schedules._run_curator_now(agent["id"], metered=False)
+    passes = 1
+    while queued:
+        task = queued.pop(0)
+        assert "catchup_remaining" not in task["kwargs"]
+        await agent_schedules._run_curator_now(uuid.UUID(task["args"][0]), **task["kwargs"])
+        passes += 1
+    assert passes == 200 and backlog == 0
+
+    # The task still accepts the count an earlier release sent with each pass.
+    ran = []
+
+    def record(coro):
+        ran.append(coro)
+        coro.close()
+
+    monkeypatch.setattr(agent_schedules, "run_async", record)
+    agent_schedules.run_curator_now(
+        str(agent["id"]), metered=False, catchup_remaining=0, catchup=True
+    )
+    assert len(ran) == 1
 
 
 @pytest.mark.asyncio

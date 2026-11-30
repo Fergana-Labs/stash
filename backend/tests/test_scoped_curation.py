@@ -903,7 +903,7 @@ async def test_successful_scoped_batches_queue_and_drain_without_skipping_privat
         task = queued.pop(0)
         await agent_schedules._run_curator_now(UUID(task["args"][0]), **task["kwargs"])
         passes += 1
-        assert passes <= agent_schedules.CURATOR_CATCHUP_PASSES
+        assert passes <= len(inputs)
     current = await agent_service.get_agent_by_id(UUID(agent["id"]))
     latest_input = await pool.fetchval(
         "SELECT max(created_at) FROM history_events WHERE owner_user_id=$1 "
