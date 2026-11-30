@@ -354,39 +354,6 @@ async def refund_run(agent_id: UUID) -> None:
     )
 
 
-# A daily curator claims its first continuation a few minutes after its cron
-# time, and that moment moves with the length of the first pass. A 24-hour
-# window opened at 10:01 was therefore still open, with yesterday's count
-# used up, when the next day's first pass finished at 10:00, and that day got
-# no continuations at all. 20 hours always expires before the next daily run.
-CATCHUP_WINDOW_HOURS = 20
-
-
-async def claim_catchup(agent_id: UUID, limit: int) -> bool:
-    """One shared, atomic allowance across all catch-up chains/triggers,
-    renewed every CATCHUP_WINDOW_HOURS.
-
-    Attempts consume the allowance even if they fail, so repeated failures
-    cannot turn into unlimited platform-funded model calls.
-    """
-    return bool(
-        await get_pool().fetchval(
-            "UPDATE agents SET catchup_runs=CASE "
-            "WHEN catchup_window_started > now()-make_interval(hours => $3) "
-            "THEN catchup_runs+1 ELSE 1 END, "
-            "catchup_window_started=CASE "
-            "WHEN catchup_window_started > now()-make_interval(hours => $3) "
-            "THEN catchup_window_started ELSE now() END "
-            "WHERE id=$1 AND (catchup_window_started IS NULL "
-            "OR catchup_window_started <= now()-make_interval(hours => $3) OR catchup_runs < $2) "
-            "RETURNING true",
-            agent_id,
-            limit,
-            CATCHUP_WINDOW_HOURS,
-        )
-    )
-
-
 async def mark_run_skipped(agent_id: UUID, reason: str) -> None:
     """Resolve a consumed tick that stopped at a designed scheduler gate."""
     await get_pool().execute(
