@@ -190,8 +190,7 @@ Use the `stash` CLI for everything — every subcommand supports `--json`.
 ## Read the inputs
 - `{changes_cmd}` — the delta to curate: recent
   history/chats, changed pages, new files, changed source documents (docs
-  edited in a connected Drive folder), new saves (clips and X/Instagram
-  saves), and connected sources. This IS your work set; do not re-scan the
+  edited in a connected Drive folder), and connected sources. This IS your work set; do not re-scan the
   whole corpus.
 - `history_has_more: true` means the history overflowed this run's cap. The
   remainder is already queued for your next run (the watermark only advances

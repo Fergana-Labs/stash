@@ -1,10 +1,5 @@
 import type { TabKind, WorkbenchTab } from "@/lib/workspace-store";
 
-// Single source of truth for app-internal route paths.
-export const routes = {
-  extension: "/extension",
-};
-
 /** Tab kinds whose permanent URL renders the workbench. The workbench pushes
  *  urlForTab on every focus, so a kind missing from this list is a tab you can
  *  open but never click back into — focusing it navigates the strip away.

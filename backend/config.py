@@ -319,14 +319,6 @@ class Settings:
         os.getenv("INTERNAL_DOMAINS_FREE_PRO", "true").lower() == "true"
     )
 
-    # ScrapeCreators (public social-content scraping, product-level key —
-    # fetches YouTube transcripts for URL clips; users never bring their own).
-    SCRAPECREATORS_API_KEY: str | None = os.getenv("SCRAPECREATORS_API_KEY")
-
-    # twitterapi.io (public X/Twitter read API, product-level key) fetches the
-    # tweet and its thread for URL clips of x.com status pages.
-    TWITTERAPI_IO_KEY: str | None = os.getenv("TWITTERAPI_IO_KEY")
-
     # --- LLM (Anthropic) ---
     ANTHROPIC_API_KEY: str | None = os.getenv("ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")

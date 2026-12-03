@@ -125,7 +125,8 @@ async def _get_user_from_api_key(token: str, *, managed_auth_enabled: bool) -> d
         "       u.plan, u.plan_intent, u.developer_platform_only, u.reward_models_enabled, u.product_checkpoint, "
         "       k.id AS key_id, k.key_type, k.access AS key_access, k.expires_at "
         "FROM user_api_keys k JOIN users u ON u.id = k.user_id "
-        "WHERE k.key_hash = $1 AND k.revoked_at IS NULL",
+        "WHERE k.key_hash = $1 AND k.revoked_at IS NULL "
+        "AND NOT (k.key_type = 'cli' AND k.name = 'CLI (Chrome extension)')",
         key_hash,
     )
     if not row:

@@ -472,7 +472,7 @@ describe("TableEditorPage row creation", () => {
         name: "Charlie",
       }),
     );
-    expect(screen.getByText("Charlie")).toBeInTheDocument();
+    expect(await screen.findByText("Charlie")).toBeInTheDocument();
   });
 
   it("undoes a row created from the tail row with command-z", async () => {

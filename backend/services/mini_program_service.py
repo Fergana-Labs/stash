@@ -37,19 +37,15 @@ BOOKMARKS_MANIFEST = {
     "icon": "bookmark",
     "folder": "Clips",
     "table_name": "Bookmarks",
-    "description": "Everything you've saved with the Stash browser extension.",
+    "description": "Saved links and clips.",
     # Published skills that read this table. Named, not slugged: slugs carry a
     # random suffix minted at publish time, so the manifest would go stale the
     # first time a skill was republished. Resolved against the service account
     # at read time — a name nobody has published yet simply doesn't appear.
     "skills": ["brief", "resurface", "overview", "cleanup"],
     "empty_state": {
-        "title": "Save your first bookmark",
-        "description": (
-            "Use the Stash browser extension to save a page, PDF, video, or post. "
-            "It will appear here and be summarised automatically."
-        ),
-        "action": {"label": "Learn how to save with Stash", "href": "/extension"},
+        "title": "No bookmarks yet",
+        "description": "Add a link to your Bookmarks table.",
     },
     "columns": [
         {"name": "Title", "type": "text"},
@@ -128,18 +124,21 @@ def column_ids(manifest: dict, columns: list[dict]) -> dict[str, str]:
     }
 
 
-def resolve(manifest: dict, columns: list[dict]) -> dict:
+def resolve(manifest: dict, table: dict) -> dict:
     """The manifest with every column name swapped for its column id, so the
     client can address cells directly. Names that aren't on the table (an
     older table that predates a manifest column) are dropped."""
-    ids = column_ids(manifest, columns)
+    ids = column_ids(manifest, table["columns"])
     detail = {slot: ids[name] for slot, name in manifest["detail"].items() if name in ids}
     return {
         "slug": manifest["slug"],
         "title": manifest["title"],
         "tagline": manifest["tagline"],
         "icon": manifest["icon"],
-        "empty_state": manifest["empty_state"],
+        "empty_state": {
+            **manifest["empty_state"],
+            "action": {"label": "Open table", "href": f"/tables/{table['id']}"},
+        },
         "detail": detail,
         "enriched_columns": [
             ids[t["column"]] for t in manifest["enrichment"]["targets"] if t["column"] in ids

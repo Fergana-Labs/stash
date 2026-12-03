@@ -36,7 +36,7 @@ async def _resolve(slug: str, user_id) -> tuple[dict, dict]:
     table = await mini_program_service.find_table(slug, user_id)
     if table is None:
         raise HTTPException(status_code=404, detail=f"{manifest['title']} is not set up yet")
-    return table, mini_program_service.resolve(manifest, table["columns"])
+    return table, mini_program_service.resolve(manifest, table)
 
 
 def _card(manifest: dict, table: dict | None) -> dict:
@@ -75,7 +75,7 @@ async def get_app(slug: str, current_user: dict = Depends(get_current_user)):
     return {
         "table_id": str(table["id"]),
         "row_count": table["row_count"],
-        "manifest": mini_program_service.resolve(manifest, table["columns"]),
+        "manifest": mini_program_service.resolve(manifest, table),
     }
 
 
@@ -90,7 +90,7 @@ async def install_app(slug: str, current_user: dict = Depends(get_current_user))
     return {
         "table_id": str(table["id"]),
         "row_count": table["row_count"],
-        "manifest": mini_program_service.resolve(manifest, table["columns"]),
+        "manifest": mini_program_service.resolve(manifest, table),
     }
 
 

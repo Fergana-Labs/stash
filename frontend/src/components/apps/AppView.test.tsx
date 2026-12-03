@@ -69,7 +69,7 @@ const manifest = {
   empty_state: {
     title: "Save your first bookmark",
     description: "Save something.",
-    action: { label: "Learn how", href: "/extension" },
+    action: { label: "Open table", href: "/tables/table-1" },
   },
   detail: {
     title: "title",
