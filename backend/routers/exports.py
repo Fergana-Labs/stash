@@ -1,4 +1,4 @@
-"""Export endpoints (slide pages → PDF / PPTX / Google Slides).
+"""Export slide pages to PDF.
 
 Resolves the format-specific task via the exporter registry and
 dispatches it. Returns a task_id the client polls.
@@ -6,10 +6,11 @@ dispatches it. Returns a task_id the client polls.
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from ..auth import get_current_user
 from ..celery_app import celery
@@ -21,7 +22,7 @@ router = APIRouter(prefix="/api/v1/pages", tags=["exports"])
 
 
 class ExportRequest(BaseModel):
-    format: str = Field(..., pattern=r"^(pdf|pptx|gslides)$")
+    format: Literal["pdf"]
 
 
 class ExportResponse(BaseModel):
