@@ -25,6 +25,10 @@ Set these env vars in a managed deploy (in addition to the OSS ones):
 AUTH0_ENABLED=true
 AUTH0_DOMAIN=<tenant>.us.auth0.com
 AUTH0_AUDIENCE=<your API identifier>
+# Signing secret of the Auth0 API. Set it to verify access tokens signed with HS256.
+AUTH0_API_SIGNING_SECRET=<from the Auth0 API's settings>
+# Set to false once the Auth0 API signs with HS256, so RS256 tokens are rejected.
+AUTH0_ACCEPT_RS256=true
 
 # Next.js SDK (see https://github.com/auth0/nextjs-auth0)
 AUTH0_SECRET=<64-hex random bytes>

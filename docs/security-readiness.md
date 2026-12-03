@@ -20,6 +20,7 @@ Operational evidence collection lives in [security-operations.md](security-opera
 ## Code Controls Required For Managed Access
 
 - Managed Auth0 must fail closed. `AUTH0_ENABLED=true` requires `AUTH0_DOMAIN` and `AUTH0_AUDIENCE`, and Auth0 domains must be hostnames only.
+- Auth0 access tokens are verified by the algorithm in their header, each with its own key: HS256 with `AUTH0_API_SIGNING_SECRET`, RS256 with the tenant JWKS. `AUTH0_ACCEPT_RS256=false` rejects RS256 and requires `AUTH0_API_SIGNING_SECRET`.
 - Managed Auth0 deployments must use HTTPS origins for `PUBLIC_URL`, `CORS_ORIGINS`, and `APP_BASE_URL`.
 - Managed Auth0 deployments must set a valid `INTEGRATIONS_ENCRYPTION_KEY` Fernet keyring and complete HTTPS S3 storage config.
 - Configured managed OAuth redirect URIs must be HTTPS callback URLs without path params, query strings, or fragments.
