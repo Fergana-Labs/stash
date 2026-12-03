@@ -18,7 +18,11 @@ tauri-plugin-opener = "2"
 tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
+# TLS uses rustls with the aws-lc-rs provider, installed in lib.rs. The ring
+# provider that reqwest's "rustls-tls" feature selects cannot do the
+# post-quantum X25519MLKEM768 key exchange.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider", "blocking"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 dirs = "6"
 chrono = { version = "0.4", features = ["serde"] }
 gethostname = "1"
