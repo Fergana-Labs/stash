@@ -2,6 +2,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from backend.config import (
+    parse_auth0_accept_rs256,
     parse_auth0_domain,
     parse_cors_origins,
     parse_integration_encryption_key,
@@ -212,3 +213,22 @@ def test_every_oauth_redirect_uri_setting_uses_the_managed_validator():
     assert len(assignments) >= 8
     for name, parser in assignments:
         assert parser == "parse_oauth_redirect_uri", name
+
+
+def test_auth0_accepts_rs256_by_default(monkeypatch):
+    monkeypatch.delenv("AUTH0_ACCEPT_RS256", raising=False)
+
+    assert parse_auth0_accept_rs256(True, None) is True
+
+
+def test_auth0_rs256_can_be_turned_off_when_a_signing_secret_is_set(monkeypatch):
+    monkeypatch.setenv("AUTH0_ACCEPT_RS256", "false")
+
+    assert parse_auth0_accept_rs256(True, "s" * 32) is False
+
+
+def test_auth0_rs256_cannot_be_turned_off_without_a_signing_secret(monkeypatch):
+    monkeypatch.setenv("AUTH0_ACCEPT_RS256", "false")
+
+    with pytest.raises(RuntimeError, match="AUTH0_API_SIGNING_SECRET must be set"):
+        parse_auth0_accept_rs256(True, None)

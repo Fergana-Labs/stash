@@ -1,4 +1,13 @@
-"""Validate Auth0-issued JWTs against the tenant's JWKS."""
+"""Validate Auth0-issued access tokens.
+
+Two signing algorithms are supported, chosen by the token's own header:
+
+- HS256: verified with AUTH0_API_SIGNING_SECRET, the signing secret of the
+  Auth0 API. HMAC-SHA256 is a shared-secret algorithm, so it does not depend
+  on RSA or elliptic-curve cryptography.
+- RS256: verified against the tenant's JWKS. Accepted only while
+  AUTH0_ACCEPT_RS256 is true.
+"""
 
 import time
 
@@ -40,6 +49,14 @@ async def validate_auth0_token(token: str) -> dict:
     except jwt.PyJWTError:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed token")
 
+    # Each algorithm has its own key. The key is picked from the algorithm, and
+    # the decode call allows only that one algorithm.
+    alg = header.get("alg")
+    if alg == "HS256" and settings.AUTH0_API_SIGNING_SECRET:
+        return _decode(token, settings.AUTH0_API_SIGNING_SECRET, "HS256")
+    if alg != "RS256" or not settings.AUTH0_ACCEPT_RS256:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+
     kid = header.get("kid")
     if not kid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing kid")
@@ -55,10 +72,18 @@ async def validate_auth0_token(token: str) -> dict:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown key id")
 
     try:
+        key = jwt.PyJWK.from_dict(signing_key, algorithm="RS256").key
+    except (jwt.PyJWTError, ValueError, TypeError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+    return _decode(token, key, "RS256")
+
+
+def _decode(token: str, key, algorithm: str) -> dict:
+    try:
         claims = jwt.decode(
             token,
-            jwt.PyJWK.from_dict(signing_key, algorithm="RS256").key,
-            algorithms=["RS256"],
+            key,
+            algorithms=[algorithm],
             audience=settings.AUTH0_AUDIENCE,
             issuer=f"https://{settings.AUTH0_DOMAIN}/",
         )
