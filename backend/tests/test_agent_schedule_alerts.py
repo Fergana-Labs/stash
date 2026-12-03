@@ -582,7 +582,7 @@ async def test_catchup_uses_pending_input_not_outer_task_start_time(client, pool
 
 
 @pytest.mark.asyncio
-async def test_catchup_passes_are_not_capped(client, pool, monkeypatch):
+async def test_catchup_passes_are_not_capped(client, pool, monkeypatch, fake_redis):
     """A backlog needing far more than a day's worth of passes keeps going, and
     a pass queued by a release that still counted passes is accepted."""
     from backend.services import billing_service, scoped_curation_service
