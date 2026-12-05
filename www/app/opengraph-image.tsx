@@ -1,11 +1,11 @@
 import { ImageResponse } from "next/og";
 
-export const alt = "Stash — verifiers for the next era of AI scaling";
+import { headline, title } from "./_lib/positioning";
+
+export const alt = title;
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-// Branded social card: warm paper, the headline with its one accent word.
-// Mirrors the page's identity, so it has to move when the brand moves.
 export default function Image() {
   return new ImageResponse(
     (
@@ -33,31 +33,19 @@ export default function Image() {
           Stash
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-          <div
-            style={{
-              fontSize: 22,
-              letterSpacing: 2,
-              color: "#7C7469",
-              fontFamily: "monospace",
-            }}
-          >
-            verifiers for non-deterministic domains
-          </div>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              fontSize: 76,
-              fontWeight: 600,
-              lineHeight: 1.05,
-              letterSpacing: -2,
-              color: "#16130F",
-            }}
-          >
-            Verifiers for the next&nbsp;
-            <span style={{ color: "#FF5A36" }}>era of AI scaling.</span>
-          </div>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            fontSize: 76,
+            fontWeight: 600,
+            lineHeight: 1.05,
+            letterSpacing: -2,
+            color: "#16130F",
+          }}
+        >
+          <span>{headline.lead}</span>
+          <span style={{ color: "#C4421F" }}>{`${headline.subject}.`}</span>
         </div>
 
         <div style={{ fontSize: 26, color: "#7C7469" }}>

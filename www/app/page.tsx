@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 
 import HomePage from "./_components/HomePage";
-
-const title = "Stash · Verifiers for the Next Era of AI Scaling";
-const description =
-  "Stash is a platform enabling verifiers for non-deterministic domains and long horizon agents.";
+import { description, title } from "./_lib/positioning";
 
 export const metadata: Metadata = {
   title,
