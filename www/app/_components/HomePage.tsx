@@ -9,25 +9,13 @@ export default function HomePage() {
     <main className="flex min-h-screen flex-col bg-background text-foreground">
       <AppRedirectForSignedInUsers appUrl={APP_URL} />
       <div className="mx-auto w-full max-w-[680px] px-6 pb-8 pt-12 sm:pt-20">
-        <header className="mb-6">
+        <header>
           <p className="mb-8 font-display text-2xl font-medium text-ink">Stash</p>
           <h1 className="text-balance font-display text-[36px] font-medium leading-[1.1] tracking-[-0.04em] text-ink sm:text-[48px]">
             {headline.lead}{" "}
             <span className="block">{headline.subject}.</span>
           </h1>
         </header>
-        <div className="space-y-5 text-[17px] leading-[1.75]">
-          <p className="text-ink">
-            Tinker lets you write a training loop and handles the GPUs. We’re
-            building Stash so you can write a function that edits a model’s
-            weights directly, then test how its answers change.
-          </p>
-          <p>
-            We’re starting with verifiers for open-ended tasks. When an agent
-            writes two good answers to the same question, can we read the model’s
-            internal signals to predict which answer an expert would choose?
-          </p>
-        </div>
         <section aria-labelledby="who-we-are" className="mt-9">
           <h2 id="who-we-are" className="mb-3 font-display text-[20px] font-medium text-ink">Who we are</h2>
           <p className="text-[17px] leading-[1.75]">
