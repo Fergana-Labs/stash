@@ -25,7 +25,7 @@ export default function HomePage() {
         <section aria-labelledby="contact" className="mt-8">
           <h2 id="contact" className="mb-3 font-display text-[20px] font-medium text-ink">Contact</h2>
           <p className="text-[17px] leading-[1.75]">
-            Have a weight-space experiment in mind? Write to us at{" "}
+            Write to us at{" "}
             <a href="mailto:sam@joinstash.ai" className="text-brand-ink underline decoration-brand/40 underline-offset-4 hover:decoration-brand focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand">
               sam@joinstash.ai
             </a>.
