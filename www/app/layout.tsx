@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IBM_Plex_Mono, Instrument_Sans, Instrument_Serif } from "next/font/google";
 import Script from "next/script";
+import { description, title } from "./_lib/positioning";
 import "./globals.css";
 
 const instrumentSans = Instrument_Sans({
@@ -21,10 +22,6 @@ const instrumentSerif = Instrument_Serif({
   weight: ["400"],
   style: ["normal", "italic"],
 });
-
-const title = "Stash · Verifiers for the Next Era of AI Scaling";
-const description =
-  "Stash is a platform enabling verifiers for non-deterministic domains and long horizon agents.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://www.joinstash.ai"),
