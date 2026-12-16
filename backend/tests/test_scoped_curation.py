@@ -349,10 +349,13 @@ async def test_optout_during_model_request_blocks_publication(
 
 @pytest.mark.asyncio
 async def test_native_model_loop_uses_fresh_messages_and_restricted_tools(
-    dataset, monkeypatch, sprite_exec
+    dataset, monkeypatch, sprite_exec, caplog
 ):
-    from anthropic.types import TextBlock, ToolUseBlock
+    from anthropic.types import TextBlock, ToolUseBlock, Usage
 
+    # The test database's Alembic setup disables existing loggers.
+    monkeypatch.setattr(curation.logger, "disabled", False)
+    caplog.set_level("INFO", logger=curation.__name__)
     private = await scope(dataset, "private", "private")
     shared = await scope(dataset, "shared")
     requests = []
@@ -379,7 +382,14 @@ async def test_native_model_loop_uses_fresh_messages_and_restricted_tools(
             )
 
         return SimpleNamespace(
-            stop_reason="end_turn", content=[TextBlock(type="text", text="Done.")]
+            stop_reason="end_turn",
+            content=[TextBlock(type="text", text="Done.")],
+            usage=Usage(
+                input_tokens=32,
+                cache_creation_input_tokens=2300,
+                cache_read_input_tokens=4096 if len(requests) == 2 else 0,
+                output_tokens=75,
+            ),
         )
 
     monkeypatch.setattr(
@@ -389,9 +399,16 @@ async def test_native_model_loop_uses_fresh_messages_and_restricted_tools(
     )
     await curation.run_scope(private, None)
     await curation.run_scope(shared, None)
+    assert all(r["cache_control"] == {"type": "ephemeral", "ttl": "5m"} for r in requests)
+    assert requests[1]["messages"][0] == requests[0]["messages"][0]
     assert "SECRET_TRANSCRIPT" in json.dumps(requests[1]["messages"])
     assert "SECRET_TRANSCRIPT" not in json.dumps(requests[2])
     assert len(requests[2]["messages"]) == 1
+    assert (
+        "input_tokens=32 cache_creation_input_tokens=2300 cache_read_input_tokens=4096 output_tokens=75"
+        in caplog.text
+    )
+    assert "SECRET_TRANSCRIPT" not in caplog.text
 
 
 @pytest.mark.asyncio
