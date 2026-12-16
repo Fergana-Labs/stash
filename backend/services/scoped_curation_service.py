@@ -624,13 +624,22 @@ async def run_scope(scope: CurationScope, instructions: str | None) -> str:
             system=system,
             messages=messages,
             tools=_RETRY_TOOLS if truncated_responses else _TOOLS,
+            # Advance the cache breakpoint as tool results extend this scope's history.
+            cache_control={"type": "ephemeral", "ttl": "5m"},
         )
+        usage = getattr(response, "usage", None)
         logger.info(
-            "curator scope=%s turn=%s model_end elapsed=%.1fs stop=%s",
+            "curator scope=%s turn=%s model_end elapsed=%.1fs stop=%s "
+            "input_tokens=%s cache_creation_input_tokens=%s cache_read_input_tokens=%s "
+            "output_tokens=%s",
             scope.destination,
             turn + 1,
             time.monotonic() - started,
             response.stop_reason,
+            usage.input_tokens if usage else None,
+            usage.cache_creation_input_tokens if usage else None,
+            usage.cache_read_input_tokens if usage else None,
+            usage.output_tokens if usage else None,
         )
         if response.stop_reason == "end_turn":
             async with get_pool().acquire() as conn:
