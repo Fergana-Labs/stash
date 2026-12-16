@@ -287,6 +287,11 @@ async def revoke_my_key(key_id: str, current_user: dict = Depends(get_current_us
 # ---------------------------------------------------------------------------
 
 
+def _check_cli_device(device_name: str) -> None:
+    if device_name == "Chrome extension":
+        raise HTTPException(status_code=410, detail="The Stash browser extension has been retired")
+
+
 @router.post("/cli-auth/sessions")
 @limiter.limit("10/minute")
 async def create_cli_auth_session(request: Request):
@@ -303,6 +308,7 @@ async def create_cli_auth_session(request: Request):
         device_name = str(body.get("device_name") or "")[:128]
     except Exception:
         pass
+    _check_cli_device(device_name)
     await user_service.cleanup_expired_cli_auth_sessions()
     await pool.execute(
         "INSERT INTO cli_auth_sessions (session_id, device_name) VALUES ($1, $2)",
@@ -373,13 +379,14 @@ async def approve_cli_auth_session(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Session not found or expired")
+    device_name = row["device_name"] or "CLI"
+    _check_cli_device(device_name)
     # Approve exactly once. A replayed approve must not mint a second key: the
     # first key's hash would stay active while its plaintext is overwritten,
     # leaving an orphan that the session-based cleanup can never revoke.
     if row["api_key"] is not None:
         return {"status": "approved"}
 
-    device_name = row["device_name"] or "CLI"
     api_key = await create_api_key(current_user["id"], name=f"CLI ({device_name})", key_type="cli")
     result = await pool.execute(
         "UPDATE cli_auth_sessions SET api_key = $1, username = $2 "
