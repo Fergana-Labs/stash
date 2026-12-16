@@ -11,6 +11,11 @@ use tauri::tray::TrayIconBuilder;
 use tauri::Manager;
 
 pub fn run() {
+    // Every reqwest client in this app uses this provider. It offers the
+    // post-quantum X25519MLKEM768 key exchange first. It must be installed
+    // before the first client is built.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
