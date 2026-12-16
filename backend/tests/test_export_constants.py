@@ -1,6 +1,6 @@
 """Lock-in tests for the slide export canvas constants.
 
-The PPTX, PDF, and Google Slides exporters all derive their dimensions
+The PDF exporter and native slide tools derive their dimensions
 from `backend.exports.constants`. If these values drift, exports stop
 matching the renderer's iframe (which targets the same 1920x1080 box).
 """
@@ -77,13 +77,17 @@ def test_strip_body_state_handles_only_zoom_style():
     assert "zoom" not in cleaned
 
 
-def test_no_hardcoded_canvas_dims_in_exporters():
-    """Catch a future regression where someone re-introduces 1920 or
-    1080 as a literal in an exporter instead of importing the constant.
-    Guards the consistency story in the PR plan."""
-    for path in (REPO_BACKEND / "exports" / "pptx.py", REPO_BACKEND / "exports" / "pdf.py"):
-        text = path.read_text()
-        # Strip out comments so the audit doesn't flag explanatory text.
-        no_comments = re.sub(r"#.*", "", text)
-        assert "1920" not in no_comments, f"{path.name} hardcodes 1920 (use SLIDE_WIDTH_PX)"
-        assert "1080" not in no_comments, f"{path.name} hardcodes 1080 (use SLIDE_HEIGHT_PX)"
+def test_pdf_export_uses_canvas_dimensions_and_cleans_viewer_state():
+    from backend.exports.pdf import _inject_paged_css
+
+    html = '<html><head></head><body style="zoom: 0.5;" contenteditable="true">slide</body></html>'
+    rendered = _inject_paged_css(html)
+    assert f"size: {constants.SLIDE_WIDTH_PX}px {constants.SLIDE_HEIGHT_PX}px" in rendered
+    assert "<body>slide</body>" in rendered
+
+
+def test_no_hardcoded_canvas_dims_in_pdf_exporter():
+    text = (REPO_BACKEND / "exports" / "pdf.py").read_text()
+    no_comments = re.sub(r"#.*", "", text)
+    assert "1920" not in no_comments
+    assert "1080" not in no_comments

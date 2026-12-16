@@ -40,9 +40,7 @@ celery = Celery(
         "backend.tasks.cli_auth",
         "backend.tasks.sources",
         "backend.tasks.agent_schedules",
-        "backend.integrations.google.exporters.slides",
         "backend.exports.pdf",
-        "backend.exports.pptx",
     ],
 )
 
@@ -61,8 +59,6 @@ celery.conf.update(
         "backend.tasks.clips.process_url_imports": {"queue": "heavy"},
         "backend.tasks.sources.sync_source": {"queue": "sync"},
         "backend.exports.pdf.export_pdf": {"queue": "heavy"},
-        "backend.exports.pptx.export_pptx": {"queue": "heavy"},
-        "backend.exports.gslides.export_to_google_slides": {"queue": "heavy"},
         "backend.tasks.agent_schedules.run_scheduled_agent": {"queue": "heavy"},
         "backend.tasks.agent_schedules.run_curator_now": {"queue": "heavy"},
         "backend.tasks.viz.precompute": {"queue": "heavy"},

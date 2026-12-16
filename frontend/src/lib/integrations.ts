@@ -245,15 +245,11 @@ export async function waitForTask(
 
 // --- Slide deck export ---
 
-export type ExportFormat = "pdf" | "pptx" | "gslides";
 export type ExportResponse = { task_id: string };
 
-export async function exportPage(
-  pageId: string,
-  format: ExportFormat,
-): Promise<ExportResponse> {
+export async function exportPageAsPdf(pageId: string): Promise<ExportResponse> {
   return apiFetch<ExportResponse>(`/api/v1/pages/${pageId}/export`, {
     method: "POST",
-    body: JSON.stringify({ format }),
+    body: JSON.stringify({ format: "pdf" }),
   });
 }

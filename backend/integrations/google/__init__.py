@@ -1,4 +1,4 @@
-"""Google integration: OAuth provider + Google Slides export.
+"""Google integration: OAuth provider and Drive indexing.
 
 Drive is a connected source — indexed into drive_index by
 backend/integrations/google/indexer.py (dispatched from backend/tasks/sources),
