@@ -372,6 +372,76 @@ async def test_auth0_verifies_signed_access_tokens(monkeypatch):
         assert exc.value.detail == "Invalid token"
 
 
+def _auth0_hs256_settings(monkeypatch, *, secret, accept_rs256=True):
+    monkeypatch.setattr(auth0_jwt.settings, "AUTH0_DOMAIN", "tenant.example.com")
+    monkeypatch.setattr(auth0_jwt.settings, "AUTH0_AUDIENCE", "stash-api")
+    monkeypatch.setattr(auth0_jwt.settings, "AUTH0_API_SIGNING_SECRET", secret)
+    monkeypatch.setattr(auth0_jwt.settings, "AUTH0_ACCEPT_RS256", accept_rs256)
+    return {"sub": "auth0|user", "iss": "https://tenant.example.com/", "aud": "stash-api"}
+
+
+@pytest.mark.asyncio
+async def test_auth0_verifies_hs256_access_tokens_with_the_api_signing_secret(monkeypatch):
+    secret = "s" * 48
+    claims = _auth0_hs256_settings(monkeypatch, secret=secret, accept_rs256=False)
+
+    async def fetch_jwks():
+        raise AssertionError("HS256 verification must not fetch the JWKS")
+
+    monkeypatch.setattr(auth0_jwt, "_fetch_jwks", fetch_jwks)
+
+    assert await validate_auth0_token(jwt.encode(claims, secret, algorithm="HS256")) == claims
+    for token in (
+        jwt.encode(claims, "x" * 48, algorithm="HS256"),
+        jwt.encode({**claims, "aud": "another-api"}, secret, algorithm="HS256"),
+        jwt.encode({**claims, "iss": "another-issuer"}, secret, algorithm="HS256"),
+        jwt.encode({**claims, "exp": 1}, secret, algorithm="HS256"),
+        jwt.encode({**claims, "at_hash": "id-token-hash"}, secret, algorithm="HS256"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await validate_auth0_token(token)
+        assert exc.value.status_code == 401
+        assert exc.value.detail == "Invalid token"
+
+
+@pytest.mark.asyncio
+async def test_auth0_rejects_hs256_tokens_when_no_signing_secret_is_set(monkeypatch):
+    claims = _auth0_hs256_settings(monkeypatch, secret=None)
+
+    with pytest.raises(HTTPException) as exc:
+        await validate_auth0_token(jwt.encode(claims, "s" * 48, algorithm="HS256"))
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_auth0_rejects_rs256_tokens_when_rs256_is_turned_off(monkeypatch):
+    claims = _auth0_hs256_settings(monkeypatch, secret="s" * 48, accept_rs256=False)
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    async def fetch_jwks():
+        raise AssertionError("RS256 is turned off, so the JWKS must not be fetched")
+
+    monkeypatch.setattr(auth0_jwt, "_fetch_jwks", fetch_jwks)
+    token = jwt.encode(claims, private_key, algorithm="RS256", headers={"kid": "kid-1"})
+
+    with pytest.raises(HTTPException) as exc:
+        await validate_auth0_token(token)
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_auth0_rejects_other_algorithms(monkeypatch):
+    claims = _auth0_hs256_settings(monkeypatch, secret="s" * 48)
+
+    for token in (
+        jwt.encode(claims, "s" * 48, algorithm="HS512"),
+        jwt.encode(claims, None, algorithm="none"),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await validate_auth0_token(token)
+        assert exc.value.status_code == 401
+
+
 @pytest.mark.asyncio
 async def test_welcome_email_failure_logs_only_metadata(monkeypatch):
     captured_logs: list[tuple[str, tuple, dict]] = []
