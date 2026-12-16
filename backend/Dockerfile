@@ -1,5 +1,9 @@
 FROM python:3.12-slim
 
+# Outbound TLS from this image (Neon, Auth0, model providers) must offer
+# post-quantum key exchange (X25519MLKEM768). That needs OpenSSL 3.5 or newer.
+RUN python -c "import ssl, sys; sys.exit(None if ssl.OPENSSL_VERSION_INFO >= (3, 5) else ssl.OPENSSL_VERSION + ' cannot do ML-KEM key exchange')"
+
 # System deps for the Celery worker:
 #   - curl: healthcheck in compose
 #   - libreoffice + poppler-utils: PPTX → PDF → PNG for the Drive PPTX importer
