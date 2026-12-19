@@ -1,4 +1,4 @@
-"""Fetch one tweet as markdown via twitterapi.io.
+"""Fetch one tweet and its author thread as markdown.
 
 The fetch behind web clips of x.com status URLs: the full tweet text, the
 author's whole thread, and the reply's direct parent for context.
@@ -15,8 +15,8 @@ from ..config import settings
 
 logger = logging.getLogger(__name__)
 
-TAPI_TWEETS_URL = "https://api.twitterapi.io/twitter/tweets"
-TAPI_THREAD_URL = "https://api.twitterapi.io/twitter/tweet/thread_context"
+TAPI_TWEETS_URL = "/twitter/tweets"
+TAPI_THREAD_URL = "/twitter/tweet/thread_context"
 TAPI_TIMEOUT = 60
 MAX_MEDIA_PER_TWEET = 4
 # Thread context pages fetched per tweet. A page carries the ancestors plus a
@@ -34,10 +34,20 @@ async def fetch_tweet_markdown(tweet_id: str) -> dict:
     """One tweet rendered as markdown, with its author thread and reply
     parent — the standalone fetch behind web clips of x.com status URLs.
     No user_source or media archiving involved. Returns {title, markdown}."""
-    if not settings.TWITTERAPI_IO_KEY:
-        raise RuntimeError("TWITTERAPI_IO_KEY is not set")
+    if settings.X_CLIP_PROVIDER == "blipbird":
+        base_url = "https://api.blipbird.com"
+        key = (settings.BLIPBIRD_API_KEY or "").strip()
+        if not key:
+            raise RuntimeError("BLIPBIRD_API_KEY is not set")
+    elif settings.X_CLIP_PROVIDER == "twitterapi.io":
+        base_url = "https://api.twitterapi.io"
+        key = (settings.TWITTERAPI_IO_KEY or "").strip()
+        if not key:
+            raise RuntimeError("TWITTERAPI_IO_KEY is not set. TwitterAPI.io has shut down.")
+    else:
+        raise RuntimeError("X_CLIP_PROVIDER must be twitterapi.io or blipbird")
     async with httpx.AsyncClient(
-        timeout=TAPI_TIMEOUT, headers={"X-API-Key": settings.TWITTERAPI_IO_KEY}
+        base_url=base_url, timeout=TAPI_TIMEOUT, headers={"X-API-Key": key}
     ) as client:
         tweet = await _fetch_tweet(client, tweet_id)
         thread = [tweet]
@@ -64,8 +74,21 @@ def _in_conversation(tweet: dict) -> bool:
     return is_reply or tweet["reply_count"] > 0
 
 
+def _tweet_page(response: httpx.Response) -> dict:
+    if response.status_code == 410 and response.request.url.host == "api.twitterapi.io":
+        raise RuntimeError(
+            "TwitterAPI.io shut down (HTTP 410). Configure X_CLIP_PROVIDER=blipbird "
+            "and BLIPBIRD_API_KEY to resume X clips."
+        )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("status") == "error":
+        raise RuntimeError("X clip request failed")
+    return payload
+
+
 async def _fetch_thread_context(client: httpx.AsyncClient, tweet_id: str) -> list[dict]:
-    """The saved tweet's conversation from twitterapi.io: ancestors plus a
+    """The saved tweet's conversation: ancestors plus a
     bounded number of reply pages, normalized."""
     tweets: list[dict] = []
     cursor: str | None = None
@@ -74,8 +97,7 @@ async def _fetch_thread_context(client: httpx.AsyncClient, tweet_id: str) -> lis
         if cursor:
             params["cursor"] = cursor
         response = await client.get(TAPI_THREAD_URL, params=params)
-        response.raise_for_status()
-        payload = response.json()
+        payload = _tweet_page(response)
         tweets.extend(_normalize(t) for t in payload.get("tweets") or [] if t.get("id"))
         cursor = payload.get("next_cursor")
         if not payload.get("has_next_page") or not cursor:
@@ -142,18 +164,17 @@ def _render(tweet: dict, thread: list[dict], parent: dict | None) -> str:
 
 async def _fetch_tweet(client: httpx.AsyncClient, tweet_id: str) -> dict:
     response = await client.get(TAPI_TWEETS_URL, params={"tweet_ids": tweet_id})
-    response.raise_for_status()
-    tweets = response.json().get("tweets") or []
+    tweets = _tweet_page(response).get("tweets") or []
     # twitterapi.io returns an object with empty fields (rather than 404) for a
     # deleted / suspended / protected tweet — treat that as unavailable so it
     # fails loud onto the row instead of archiving a blank save.
-    if not tweets or not tweets[0].get("id"):
+    if not tweets or str(tweets[0].get("id")) != tweet_id:
         raise RuntimeError(f"tweet {tweet_id} is unavailable (deleted, private, or suspended)")
     return _normalize(tweets[0])
 
 
 def _normalize(t: dict) -> dict:
-    """Pull the fields we need out of a twitterapi.io tweet object."""
+    """Pull the fields we need out of a tweet object."""
     return {
         "id": t.get("id") or "",
         "text": t.get("text") or "",
@@ -182,7 +203,7 @@ def _parse_time(value) -> datetime | None:
 
 def _media_urls(tweet: dict) -> list[dict]:
     """[{url, is_video}] for each image/video on the tweet (best variant).
-    twitterapi.io carries the native Twitter media shape under extendedEntities."""
+    The providers carry the native Twitter media shape under extendedEntities."""
     entities = tweet.get("extendedEntities") or tweet.get("entities") or {}
     out: list[dict] = []
     for m in (entities.get("media") or [])[:MAX_MEDIA_PER_TWEET]:
