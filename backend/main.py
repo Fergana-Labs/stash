@@ -91,6 +91,9 @@ async def lifespan(app: FastAPI):
 
 
 def _rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    # Only log the route template. Paths and query strings can carry tokens.
+    route = getattr(request.scope.get("route"), "path", "unknown")
+    logger.warning("rate_limit_exceeded method=%s route=%s", request.method, route)
     return JSONResponse(
         status_code=429,
         content={"detail": f"Rate limit exceeded: {exc.detail}"},
