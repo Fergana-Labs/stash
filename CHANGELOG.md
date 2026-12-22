@@ -5,6 +5,11 @@ everything before it is captured in git history (`git log`), not here.
 
 ## Unreleased
 
+- Self-hosted password sign-ins now use an HttpOnly session cookie. Upgrade the
+  backend before the frontend. The browser moves an existing password sign-in
+  into the cookie on first use. If the session has expired or the upgrade
+  fails, sign in again. CLI and managed Auth0 sign-ins are unchanged.
+
 - Developer wiki curation keeps up with busy accounts. A curator on a paid or
   enterprise account now keeps making passes until it has read everything
   waiting, so a large backlog clears in one run. Before, it stopped after 8
