@@ -81,7 +81,7 @@ def _labels(row_data: dict, col_id: str | None) -> list[str]:
     return []
 
 
-def _url_key_sql(link_col: str | None) -> str:
+def _url_key_sql(link_col: str | None, args: list) -> str:
     """Postgres equivalent of normalize_url for duplicate ranking.
 
     Column ids come from the table schema, not the request. Query values stay
@@ -109,7 +109,7 @@ def _url_key_sql(link_col: str | None) -> str:
                     split_part(clean.without_scheme, '?', 2) AS query_string
                 FROM (
                     SELECT regexp_replace(
-                        split_part(trim(data->>'{link_col}'), '#', 1),
+                        split_part(trim(data->>{table_service.bind_column(args, link_col)}), '#', 1),
                         '^[a-z][a-z0-9+.-]*://',
                         '',
                         'i'
@@ -159,15 +159,15 @@ async def _query_parts(
     active_order = (
         sort_order if sort_by is not None else view.get("sort_order", "asc") if view else "asc"
     )
+    fields = "id, data, row_order"
     if active_sort in valid_col_ids:
         if active_order not in {"asc", "desc"}:
             raise ValueError("Sort order must be asc or desc")
         direction = "DESC" if active_order == "desc" else "ASC"
-        order = f"data->>'{active_sort}' {direction}, row_order ASC"
-
-    fields = "id, data, row_order"
+        order = f"sort_value {direction}, row_order ASC"
+        fields += f", data->>{table_service.bind_column(args, active_sort)} AS sort_value"
     if include_url_key:
-        fields += f", {_url_key_sql(slots.get('link'))} AS normalized_url"
+        fields += f", {_url_key_sql(slots.get('link'), args)} AS normalized_url"
     base_sql = f"SELECT {fields} FROM table_rows WHERE " + " AND ".join(clauses)
     return base_sql, order, args
 
@@ -201,14 +201,18 @@ async def query_rows(
     if filter_ == FILTER_DUPLICATES:
         clauses.append("duplicate_rank > 1")
     elif filter_ == FILTER_UNTAGGED:
-        clauses.append(f"COALESCE(jsonb_array_length(data->'{label_col}'), 0) = 0")
+        clauses.append(
+            f"COALESCE(jsonb_array_length(data->{table_service.bind_column(args, label_col)}), 0) = 0"
+        )
     elif filter_ == FILTER_BROKEN:
+        status_key = table_service.bind_column(args, status_col)
         args.append(STATUS_BROKEN)
-        clauses.append(f"data->>'{status_col}' = ${len(args)}")
+        clauses.append(f"data->>{status_key} = ${len(args)}")
 
     if topic:
+        label_key = table_service.bind_column(args, label_col)
         args.append(topic)
-        clauses.append(f"data->'{label_col}' ? ${len(args)}")
+        clauses.append(f"data->{label_key} ? ${len(args)}")
 
     needle = q.strip().lower()
     if needle:
@@ -255,7 +259,8 @@ async def facets(table_id: UUID, slots: dict) -> dict:
         None,
         include_url_key=True,
     )
-    label_col, status_col = slots.get("labels"), slots.get("status")
+    label_col = table_service.bind_column(args, slots.get("labels"))
+    status_col = table_service.bind_column(args, slots.get("status"))
     args.append(STATUS_BROKEN)
     row = await get_pool().fetchrow(
         f"""
@@ -272,17 +277,17 @@ async def facets(table_id: UUID, slots: dict) -> dict:
         topic_counts AS (
             SELECT label, count(*) AS count
             FROM ranked
-            CROSS JOIN LATERAL jsonb_array_elements_text(data->'{label_col}') label
+            CROSS JOIN LATERAL jsonb_array_elements_text(data->{label_col}) label
             GROUP BY label
             ORDER BY count DESC, label ASC
         )
         SELECT
             (SELECT count(*) FROM ranked) AS total,
             (SELECT count(*) FROM ranked
-             WHERE COALESCE(jsonb_array_length(data->'{label_col}'), 0) = 0) AS untagged,
+             WHERE COALESCE(jsonb_array_length(data->{label_col}), 0) = 0) AS untagged,
             (SELECT count(*) FROM ranked WHERE duplicate_rank > 1) AS duplicates,
             (SELECT count(*) FROM ranked
-             WHERE data->>'{status_col}' = ${len(args)}) AS broken,
+             WHERE data->>{status_col} = ${len(args)}) AS broken,
             (SELECT COALESCE(
                 jsonb_agg(jsonb_build_object('label', label, 'count', count)),
                 '[]'::jsonb
