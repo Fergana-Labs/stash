@@ -1,5 +1,6 @@
-import AppRedirectForSignedInUsers from "./AppRedirectForSignedInUsers";
+import { description } from "../_lib/site";
 
+import AppRedirectForSignedInUsers from "./AppRedirectForSignedInUsers";
 import ResearchLandscape from "./ResearchLandscape";
 
 const APP_URL = process.env.MANAGED_APP_URL || "https://app.joinstash.ai";
@@ -13,10 +14,7 @@ export default function HomePage() {
           <h1 className="font-display text-[40px] font-medium tracking-[-0.04em] text-ink">Stash</h1>
         </header>
         <div className="space-y-5 text-[17px] leading-[1.75]">
-          <p className="text-ink">
-            Stash is a platform enabling verifiers for non-deterministic domains
-            and long horizon agents.
-          </p>
+          <p className="text-ink">{description}</p>
           <p>
             RLVR has enabled agents to solve Millennium prize problems but
             progress is plateauing outside of coding &amp; math. Recent advances
