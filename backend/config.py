@@ -323,8 +323,9 @@ class Settings:
     # fetches YouTube transcripts for URL clips; users never bring their own).
     SCRAPECREATORS_API_KEY: str | None = os.getenv("SCRAPECREATORS_API_KEY")
 
-    # twitterapi.io (public X/Twitter read API, product-level key) fetches the
-    # tweet and its thread for URL clips of x.com status pages.
+    # X status URL clips use a server-side key bound to one provider.
+    X_CLIP_PROVIDER: str = os.getenv("X_CLIP_PROVIDER", "twitterapi.io").strip().lower()
+    BLIPBIRD_API_KEY: str | None = os.getenv("BLIPBIRD_API_KEY")
     TWITTERAPI_IO_KEY: str | None = os.getenv("TWITTERAPI_IO_KEY")
 
     # --- LLM (Anthropic) ---

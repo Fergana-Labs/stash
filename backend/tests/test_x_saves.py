@@ -27,6 +27,8 @@ _THREAD_ROOT = {
 
 
 class _FakeResponse:
+    status_code = 200
+
     def __init__(self, payload: dict):
         self._payload = payload
 
@@ -87,6 +89,7 @@ async def test_fetch_tweet_markdown_renders_the_whole_author_chain(monkeypatch) 
             "inReplyToId": "501",
         },
     ]
+    monkeypatch.setattr(settings, "X_CLIP_PROVIDER", "twitterapi.io")
     monkeypatch.setattr(settings, "TWITTERAPI_IO_KEY", "tapi-key")
     monkeypatch.setattr(tweet_fetch, "httpx", SimpleNamespace(AsyncClient=_FakeApi))
 
@@ -102,6 +105,7 @@ async def test_fetch_tweet_markdown_renders_the_whole_author_chain(monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_fetch_tweet_markdown_requires_the_api_key(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "X_CLIP_PROVIDER", "twitterapi.io")
     monkeypatch.setattr(settings, "TWITTERAPI_IO_KEY", None)
     with pytest.raises(RuntimeError, match="TWITTERAPI_IO_KEY"):
         await tweet_fetch.fetch_tweet_markdown("500")
