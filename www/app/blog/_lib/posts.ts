@@ -41,6 +41,15 @@ export type Post = {
 };
 
 export const POSTS: Record<string, Post> = {
+  "programmable-intelligence": {
+    slug: "programmable-intelligence",
+    headline: "Programmable Intelligence: The end of closed frontier models",
+    description:
+      "The real moat of closed frontier models is the cost of modifying and improving them. If intelligence becomes as easy to modify, fork, and compose as software, frontier labs face an innovator's dilemma with no good move.",
+    author: AUTHORS["Sam Liu"],
+    datePublished: "2026-12-26",
+    byline: "December 2026",
+  },
   "state-of-the-art-beam-10m": {
     slug: "state-of-the-art-beam-10m",
     headline: "Stash: State of the Art on the BEAM 10M Benchmark",

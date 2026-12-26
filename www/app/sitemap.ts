@@ -28,6 +28,7 @@ const ROUTES = [
   "/blog/why-memory-is-unsolved",
   "/blog/agent-traces-are-the-new-oil",
   "/blog/state-of-the-art-beam-10m",
+  "/blog/programmable-intelligence",
   "/contact-sales",
   "/privacy",
   "/terms",
