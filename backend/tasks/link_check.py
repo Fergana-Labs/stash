@@ -165,7 +165,7 @@ async def _reconcile() -> int:
         manifest = mini_program_service.get_manifest(table["mini_program"])
         if manifest is None:
             continue
-        slots = mini_program_service.resolve(manifest, table["columns"])["detail"]
+        slots = mini_program_service.resolve(manifest, table)["detail"]
         total += await _check_table(table["id"], slots, cutoff)
     return total
 

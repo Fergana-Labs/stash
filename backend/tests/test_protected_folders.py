@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from backend.services import clip_service, files_tree_service
+from backend.services import files_tree_service, mini_program_service
 
 from .conftest import unique_name
 
@@ -45,7 +45,8 @@ async def test_memory_folder_refuses_rename_move_and_delete(client, pool):
 async def test_clips_folder_refuses_rename_move_and_delete(client, pool):
     user = await _user(client)
     owner = user["id"]
-    clips_id = await clip_service.clips_folder_id(owner, owner)
+    table = await mini_program_service.ensure_table("bookmarks", owner, owner)
+    clips_id = table["folder_id"]
 
     with pytest.raises(ValueError, match="can't be renamed"):
         await files_tree_service.update_folder(clips_id, owner, name="Bookmarks")
@@ -60,18 +61,20 @@ async def test_the_refusal_names_the_folder(client):
     folder is protected" leaves the user guessing which one they hit."""
     user = await _user(client)
     owner = user["id"]
-    clips_id = await clip_service.clips_folder_id(owner, owner)
+    table = await mini_program_service.ensure_table("bookmarks", owner, owner)
+    clips_id = table["folder_id"]
 
     with pytest.raises(ValueError, match="the Clips folder"):
         await files_tree_service.update_folder(clips_id, owner, name="Bookmarks")
 
 
 async def test_moving_clips_under_another_folder_is_refused(client, pool):
-    """A move is as damaging as a rename: clip_service finds Clips at the scope
+    """A move is as damaging as a rename: the Bookmarks app finds Clips at the scope
     root, so a nested one is invisible to it and the next save makes a new one."""
     user = await _user(client)
     owner = user["id"]
-    clips_id = await clip_service.clips_folder_id(owner, owner)
+    table = await mini_program_service.ensure_table("bookmarks", owner, owner)
+    clips_id = table["folder_id"]
     parent = await files_tree_service.create_folder(owner, "Archive", owner)
 
     with pytest.raises(ValueError, match="can't be renamed"):
@@ -113,7 +116,7 @@ async def test_the_api_reports_which_folders_are_protected(client):
     """The client hides Rename/Delete on these, so the flag has to reach it —
     otherwise the UI offers an action whose only outcome is an error."""
     user = await _user(client)
-    await clip_service.clips_folder_id(user["id"], user["id"])
+    await mini_program_service.ensure_table("bookmarks", user["id"], user["id"])
     await files_tree_service.create_folder(user["id"], "Notes", user["id"])
 
     tree = await client.get("/api/v1/me/tree", headers=user["headers"])

@@ -367,3 +367,38 @@ async def test_issued_mc_key_still_authenticates(client: AsyncClient, pool):
 async def test_missing_auth_rejected(client: AsyncClient):
     resp = await client.get("/api/v1/users/me")
     assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_retired_extension_cannot_connect_or_use_its_existing_grant(client, pool):
+    from backend.auth import create_api_key
+
+    response = await client.post(
+        "/api/v1/users/cli-auth/sessions", json={"device_name": "Chrome extension"}
+    )
+    assert response.status_code == 410
+
+    response = await client.post(
+        "/api/v1/users/register", json={"name": unique_name(), "password": "securepassword1"}
+    )
+    account = response.json()
+    owner = UUID(account["id"])
+    await pool.execute(
+        "INSERT INTO cli_auth_sessions (session_id, device_name) VALUES ($1, $2)",
+        "pending-extension",
+        "Chrome extension",
+    )
+    response = await client.post(
+        "/api/v1/users/cli-auth/sessions/pending-extension/approve",
+        headers={"Authorization": f"Bearer {account['api_key']}"},
+    )
+    assert response.status_code == 410
+
+    for name, kind, expected in (
+        ("CLI (Chrome extension)", "cli", 401),
+        ("CLI (work laptop)", "cli", 200),
+        ("CLI (Chrome extension)", "manual", 200),
+    ):
+        key = await create_api_key(owner, name=name, key_type=kind)
+        response = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {key}"})
+        assert response.status_code == expected

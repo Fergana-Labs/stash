@@ -10,7 +10,6 @@ from backend.exports.pdf import export_pdf
 from backend.exports.pptx import export_pptx
 from backend.integrations.google.exporters.slides import export_to_google_slides
 from backend.tasks.agent_schedules import run_curator_now, run_scheduled_agent
-from backend.tasks.clips import process_url_imports
 from backend.tasks.drive_extraction import extract_drive_document
 from backend.tasks.extraction import extract_file_text
 from backend.tasks.sources import sync_source
@@ -19,7 +18,6 @@ from backend.tasks.viz import precompute
 HEAVY_TASKS = {
     extract_file_text.name,
     extract_drive_document.name,
-    process_url_imports.name,
     export_pdf.name,
     export_pptx.name,
     export_to_google_slides.name,
