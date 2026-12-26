@@ -6,7 +6,7 @@ import Header from "../../components/Header";
 import { AuthPageSkeleton, SkeletonBlock } from "../../components/SkeletonStates";
 import { useAuth } from "../../hooks/useAuth";
 import { track } from "../../lib/analytics";
-import { API_BASE, getToken, setToken } from "../../lib/api";
+import { API_BASE, getToken, markBrowserSession } from "../../lib/api";
 import { consumeManualAuth0Logout } from "../../lib/authLogout";
 import { localNextPath } from "../../lib/loginRedirect";
 import { hasSignedInBefore } from "../../lib/returningUser";
@@ -116,7 +116,7 @@ function LoginPageInner() {
         : { name, display_name: name, description: "", password };
       const res = await fetch(`${API_BASE}/api/v1/users/${endpoint}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Stash-Browser": "1" },
         body: JSON.stringify(body),
       });
 
@@ -126,7 +126,7 @@ function LoginPageInner() {
       }
 
       const data = await res.json();
-      setToken(data.api_key);
+      markBrowserSession(data.api_key);
       if (mode === "register") {
         track("auth.signed_up", { via_cli: !!cliSession });
       }

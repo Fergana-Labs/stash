@@ -1,10 +1,17 @@
 import logging
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
-from ..auth import create_api_key, get_current_user, hash_api_key
+from ..auth import (
+    BROWSER_COOKIE,
+    BROWSER_MARKER,
+    create_api_key,
+    get_current_user,
+    hash_api_key,
+    require_same_origin,
+)
 from ..config import settings
 from ..database import get_pool
 from ..middleware import limiter
@@ -36,10 +43,33 @@ def _require_password_auth() -> None:
         )
 
 
+def _browser_login(request: Request) -> bool:
+    _require_password_auth()
+    if request.headers.get("x-stash-browser") != "1":
+        return False
+    require_same_origin(request)
+    return True
+
+
+def _login_key(request: Request, response: Response, api_key: str, browser: bool) -> str:
+    if not browser:
+        return api_key
+    response.set_cookie(
+        BROWSER_COOKIE,
+        api_key,
+        httponly=True,
+        secure=settings.PUBLIC_URL.startswith("https://") or request.url.scheme == "https",
+        samesite="strict",
+        path="/api/v1",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return BROWSER_MARKER
+
+
 @router.post("/register", response_model=UserRegisterResponse, status_code=201)
 @limiter.limit("5/minute")
-async def register(request: Request, req: UserRegisterRequest):
-    _require_password_auth()
+async def register(request: Request, req: UserRegisterRequest, response: Response):
+    browser = _browser_login(request)
     try:
         user, api_key = await user_service.register_user(
             name=req.name,
@@ -61,7 +91,7 @@ async def register(request: Request, req: UserRegisterRequest):
         id=user["id"],
         name=user["name"],
         display_name=user["display_name"],
-        api_key=api_key,
+        api_key=_login_key(request, response, api_key, browser),
     )
 
 
@@ -103,8 +133,8 @@ async def resend_verification_email(
 
 @router.post("/login", response_model=UserRegisterResponse)
 @limiter.limit("10/minute")
-async def login(request: Request, req: LoginRequest):
-    _require_password_auth()
+async def login(request: Request, req: LoginRequest, response: Response):
+    browser = _browser_login(request)
     try:
         user, api_key = await user_service.authenticate_by_password(
             name=req.name, password=req.password
@@ -115,8 +145,22 @@ async def login(request: Request, req: LoginRequest):
         id=user["id"],
         name=user["name"],
         display_name=user["display_name"],
-        api_key=api_key,
+        api_key=_login_key(request, response, api_key, browser),
     )
+
+
+@router.post("/browser-session")
+@limiter.limit("10/minute")
+async def upgrade_browser_session(
+    request: Request, response: Response, current_user: dict = Depends(get_current_user)
+):
+    """Move a previous self-hosted password login into its HttpOnly cookie."""
+    _require_password_auth()
+    require_same_origin(request)
+    key = request.headers["authorization"].partition(" ")[2]
+    if current_user["key_type"] != "password" or not key.startswith(("st_", "mc_")):
+        raise HTTPException(status_code=403, detail="A password login is required")
+    return {"session": _login_key(request, response, key, browser=True)}
 
 
 @router.get("/me", response_model=UserProfile)
@@ -125,10 +169,14 @@ async def get_me(current_user: dict = Depends(get_current_user)):
 
 
 @router.post("/logout", status_code=204)
-async def logout(current_user: dict = Depends(get_current_user)):
+async def logout(
+    request: Request, response: Response, current_user: dict = Depends(get_current_user)
+):
     """Revoke the API key that authenticated this request. The caller must
     also drop the key client-side — this just ensures the key can't be reused
     if it was captured elsewhere."""
+    if request.headers.get("authorization") == f"Bearer {BROWSER_MARKER}":
+        response.delete_cookie(BROWSER_COOKIE, path="/api/v1", httponly=True, samesite="strict")
     key_id = current_user.get("key_id")
     if not key_id:
         return None

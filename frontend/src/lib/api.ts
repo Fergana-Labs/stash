@@ -24,7 +24,9 @@ import {
 } from "./types";
 import { getScopeUserId, SCOPE_HEADER } from "./scope-store";
 
-const TOKEN_KEY = "stash_token";
+const LEGACY_TOKEN_KEY = "stash_token";
+export const SESSION_KEY = "stash_browser_session";
+const BROWSER_MARKER = "browser-session";
 export const API_BASE = "";
 const AUTH0_ENABLED = process.env.NEXT_PUBLIC_AUTH0_ENABLED === "true";
 
@@ -39,31 +41,52 @@ function trackEvent(
   void import("./analytics").then((m) => m.track(event, properties, opts));
 }
 
-// --- Token management (for CLI API key fallback) ---
-
+// Self-hosted sessions keep the credential in a same-origin HttpOnly cookie.
+// The marker alone has no authority. It lets tabs track sign-in and explicitly
+// opt in to cookie authentication, including on the terminal WebSocket.
 export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  if (AUTH0_ENABLED) return null;
-  return localStorage.getItem(TOKEN_KEY);
+  if (typeof window === "undefined" || AUTH0_ENABLED) return null;
+  return localStorage.getItem(SESSION_KEY) === "active" ? BROWSER_MARKER : null;
 }
 
-export function setToken(token: string) {
+export function markBrowserSession(marker: string) {
   if (AUTH0_ENABLED) return;
-  localStorage.setItem(TOKEN_KEY, token);
+  if (marker !== BROWSER_MARKER) {
+    throw new Error("Update the Stash server to enable browser sessions.");
+  }
+  localStorage.setItem(SESSION_KEY, "active");
 }
 
 export function clearToken() {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
 }
 
-// Legacy browser sign-ins stored a permanent mc_ API key in localStorage.
-// Revoke it server-side before discarding so the credential dies with the
-// session instead of staying valid forever.
+// Upgrade a pre-cookie password login once, even when several components
+// mount together. Never copy the credential back into browser storage.
+let upgradingSession: Promise<void> | null = null;
+export async function upgradeBrowserSession(): Promise<void> {
+  if (typeof window === "undefined" || AUTH0_ENABLED || getToken()) return;
+  if (upgradingSession) return upgradingSession;
+  const key = localStorage.getItem(LEGACY_TOKEN_KEY);
+  if (!key) return;
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  upgradingSession = fetch(`${API_BASE}/api/v1/users/browser-session`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}` },
+  }).then(async (res) => {
+    if (res.ok) markBrowserSession((await res.json()).session);
+  }).catch(() => {
+    // An expired login or unavailable server requires a fresh sign-in.
+  }).finally(() => { upgradingSession = null; });
+  return upgradingSession;
+}
+
 export async function revokeStoredApiKey(): Promise<void> {
   if (typeof window === "undefined") return;
-  const token = localStorage.getItem(TOKEN_KEY);
-  localStorage.removeItem(TOKEN_KEY);
+  const token = getToken() ?? localStorage.getItem(LEGACY_TOKEN_KEY);
+  clearToken();
   if (!token) return;
   await fetch(`${API_BASE}/api/v1/users/logout`, {
     method: "POST",
@@ -112,16 +135,15 @@ export async function getAuth0AccessToken(): Promise<string | null> {
   return auth0TokenRequest;
 }
 
-// The onboarding agent prompt needs a persistent API key — agents can't use
-// the browser's short-lived Auth0 access token. Self-hosted browsers already
-// hold their key; under managed Auth0 the browser never mints keys, so this
-// returns null and the agent prompt tells the user to run `stash signin`.
+// Browser credentials cannot be passed on to an agent. Use CLI sign-in.
 export function getAgentApiKey(): string | null {
-  return getToken();
+  return null;
 }
 
 export async function getAuthToken(): Promise<string | null> {
-  return getToken() ?? (await getAuth0AccessToken());
+  if (AUTH0_ENABLED) return getAuth0AccessToken();
+  await upgradeBrowserSession();
+  return getToken();
 }
 
 export class ApiError extends Error {

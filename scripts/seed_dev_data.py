@@ -873,13 +873,10 @@ async def main() -> int:
         pool = database.get_pool()
         print("Seeding local development dataset...")
         created_users: dict[str, dict] = {}
-        created_api_keys: dict[str, str] = {}
 
         for user in SAMPLE_USERS:
-            row, api_key, created = await _ensure_user(pool, user)
+            row, _, created = await _ensure_user(pool, user)
             created_users[row["name"]] = row
-            if api_key:
-                created_api_keys[row["name"]] = api_key
             log.info("User %s %s", "created" if created else "found", row["name"])
 
         default_owner = created_users[SAMPLE_USERS[0]["name"]]
@@ -935,10 +932,6 @@ async def main() -> int:
             log.info("Seeded %d user scope(s).", seeded_scope_count)
 
         log.info("Seed complete for user scope: %s", owner_user_id)
-        if created_api_keys:
-            log.info("Sample API keys (new users):")
-            for username, key in created_api_keys.items():
-                log.info("  %s: %s", username, key)
 
         skill_count = await pool.fetchval(
             "SELECT count(*) FROM skills WHERE owner_user_id = $1",

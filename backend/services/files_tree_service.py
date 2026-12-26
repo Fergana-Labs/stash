@@ -271,11 +271,19 @@ def _content_hash(content: str) -> str:
     return hashlib.sha256(content.encode()).hexdigest()
 
 
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
-
-
 def _strip_html(html: str) -> str:
-    return _HTML_TAG_RE.sub(" ", html)
+    """Replace tag-shaped spans for text indexing in one forward pass."""
+    parts = []
+    pos = 0
+    while (start := html.find("<", pos)) != -1:
+        end = html.find(">", start + 1)
+        if end == -1:
+            break
+        parts.append(html[pos:start])
+        parts.append(" " if end > start + 1 else "<>")
+        pos = end + 1
+    parts.append(html[pos:])
+    return "".join(parts)
 
 
 def _active_content(content_type: str, content_markdown: str, content_html: str) -> str:

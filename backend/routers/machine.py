@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket
 from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
-from ..auth import authenticate_token, get_current_user
+from ..auth import authenticate_token, get_current_user, resolve_bearer
 from ..services import security_audit_service, sprite_service
 from .files import ingest_bytes
 
@@ -127,7 +127,7 @@ async def save_machine_file_to_stash(
 @router.websocket("/terminal")
 async def terminal(ws: WebSocket, token: str = "", cols: int = 80, rows: int = 24):
     try:
-        user = await authenticate_token(token)
+        user = await authenticate_token(resolve_bearer(ws, token))
     except HTTPException:
         await ws.close(code=4401, reason="Invalid token")
         return
@@ -141,8 +141,8 @@ async def terminal(ws: WebSocket, token: str = "", cols: int = 80, rows: int = 2
     try:
         sprite = await sprite_service.acquire(user["id"])
         term = await sprite_service.open_terminal(sprite, cols=cols, rows=rows)
-    except Exception:
-        logger.exception("terminal: failed to open shell for user %s", user["id"])
+    except Exception as exc:
+        logger.warning("terminal: failed to open shell exception_type=%s", type(exc).__name__)
         await ws.close(code=1011, reason="Could not reach your computer")
         return
 

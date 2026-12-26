@@ -18,7 +18,6 @@ Run against a migrated dev DB (start the backend first, which migrates):
 import asyncio
 import sys
 
-from ..auth import create_api_key
 from ..config import settings
 from ..database import close_db, init_pool
 from ..services import source_service, user_service
@@ -66,36 +65,30 @@ SEED_SOURCES = [
 ]
 
 
-async def _demo_user() -> tuple[dict, str]:
-    """The demo user and a fresh API key. Idempotent: on re-run it reuses the
-    existing account and just mints a new key."""
+async def _demo_user() -> dict:
     existing = await user_service.get_user_by_email(DEMO_EMAIL)
     if existing:
-        return existing, await create_api_key(existing["id"], name="dev seed", key_type="manual")
-    return await user_service.register_user(
+        return existing
+    user, _ = await user_service.register_user(
         name=DEMO_NAME,
         display_name="Demo User",
         email=DEMO_EMAIL,
         password=DEMO_PASSWORD,
     )
+    return user
 
 
 async def _run() -> None:
     await init_pool()
     try:
-        user, api_key = await _demo_user()
+        user = await _demo_user()
         print("Seeded sources:")
         for spec in SEED_SOURCES:
             source = await source_service.create_source(owner_user_id=user["id"], **spec)
             print(f"  {source['source_type']:20} {source['display_name']}")
 
         print()
-        print(f"Demo user: {user['name']} <{DEMO_EMAIL}>  (password: {DEMO_PASSWORD})")
-        print(f"API key:   {api_key}")
-        print()
-        print("Log in locally: in the browser console at http://localhost:3457 run")
-        print(f"  localStorage.setItem('stash_token', '{api_key}')")
-        print("then reload. Sources appear under /integrations/<provider>.")
+        print(f"Demo user {user['name']} is ready. Sign in at /login with the demo password.")
     finally:
         await close_db()
 

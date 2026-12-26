@@ -17,7 +17,7 @@ class RowValidationError(ValueError):
         super().__init__("; ".join(errors))
 
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+")
 _URL_RE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 
 
@@ -124,7 +124,12 @@ def _coerce(col: dict, value):
         return value
 
     if ctype == "email":
-        if not isinstance(value, str) or not _EMAIL_RE.match(value):
+        # Check the domain separator separately so dots never cause backtracking.
+        if (
+            not isinstance(value, str)
+            or not _EMAIL_RE.fullmatch(value)
+            or "." not in value.partition("@")[2][1:-1]
+        ):
             raise ValueError(f"expected email, got {value!r}")
         return value
 
