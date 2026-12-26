@@ -20,6 +20,13 @@ type Post = {
 
 const POSTS: Post[] = [
   {
+    title: "Programmable Intelligence: The end of closed frontier models",
+    blurb:
+      "The real moat of closed frontier models is the cost of modifying them. If weights become as easy to fork and compose as software, frontier labs face an innovator's dilemma with no good move.",
+    href: "/blog/programmable-intelligence",
+    author: "Sam Liu",
+  },
+  {
     title: "Stash: State of the Art on the BEAM 10M Benchmark",
     blurb:
       "Stash leads BEAM at every scale, by +4.6 points at 10M tokens where the grep baseline collapses. What curation costs, and why it beats putting the whole corpus in context.",
