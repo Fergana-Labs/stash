@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, clearToken, getMe, getToken, revokeStoredApiKey } from "../lib/api";
+import {
+  ApiError, clearToken, getMe, getToken, revokeStoredApiKey, SESSION_KEY, upgradeBrowserSession,
+} from "../lib/api";
 import { auth0LogoutUrl, markManualAuth0Logout } from "../lib/authLogout";
 import { markSignedInBefore } from "../lib/returningUser";
 import { User } from "../lib/types";
@@ -9,7 +11,7 @@ import { User } from "../lib/types";
 const AUTH0_ENABLED = process.env.NEXT_PUBLIC_AUTH0_ENABLED === "true";
 
 /**
- * Auth hook. Reads the API key from localStorage and loads /users/me.
+ * Check the active browser session via /users/me.
  *
  * Only a 401 from /users/me is treated as signed-out — other errors (network
  * blip, 5xx from a restarting backend) keep the last known user so a transient
@@ -20,6 +22,7 @@ export function useAuth() {
   const [loading, setLoading] = useState(true);
 
   const loadUser = useCallback(async () => {
+    await upgradeBrowserSession();
     if (!AUTH0_ENABLED && !getToken()) {
       setUser(null);
       setLoading(false);
@@ -43,11 +46,11 @@ export function useAuth() {
     loadUser();
   }, [loadUser]);
 
-  // Cross-tab sync: when another tab writes/clears the token, re-check auth
+  // Cross-tab sync: when another tab starts or ends a session, re-check auth
   // so this tab's UI stays in sync instead of happily 401-ing every request.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === "stash_token" || e.key === null) {
+      if (e.key === SESSION_KEY || e.key === null) {
         loadUser();
       }
     };

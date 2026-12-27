@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import logging
-import re
 import secrets
 from uuid import UUID
 
@@ -573,7 +572,10 @@ _FILTER_OPS = {
 }
 
 
-_COL_ID_RE = re.compile(r"^col_[a-f0-9]{12}$")
+def bind_column(args: list, column_id: str | None) -> str:
+    """A JSON key is a text value, even when it comes from a saved schema."""
+    args.append(column_id)
+    return f"${len(args)}::text"
 
 
 def row_filter_clauses(
@@ -590,25 +592,24 @@ def row_filter_clauses(
         if col_id not in valid_col_ids:
             continue
 
-        if op == "is_empty":
-            clauses.append(f"(data->>'{col_id}' IS NULL OR data->>'{col_id}' = '')")
-            continue
-        if op == "is_not_empty":
-            clauses.append(f"(data->>'{col_id}' IS NOT NULL AND data->>'{col_id}' != '')")
-            continue
-        if op == "contains":
-            args.append(f"%{value}%")
-            clauses.append(f"data->>'{col_id}' ILIKE ${len(args)}")
+        if op not in _FILTER_OPS and op not in {"is_empty", "is_not_empty", "contains"}:
             continue
 
-        sql_op = _FILTER_OPS.get(op)
-        if sql_op is None:
-            continue
-        args.append(str(value) if not isinstance(value, str) else value)
-        if isinstance(value, (int, float)):
-            clauses.append(f"(data->>'{col_id}')::numeric {sql_op} ${len(args)}")
+        cell = f"data->>{bind_column(args, col_id)}"
+        if op == "is_empty":
+            clauses.append(f"NULLIF({cell}, '') IS NULL")
+        elif op == "is_not_empty":
+            clauses.append(f"NULLIF({cell}, '') IS NOT NULL")
+        elif op == "contains":
+            args.append(f"%{value}%")
+            clauses.append(f"{cell} ILIKE ${len(args)}")
         else:
-            clauses.append(f"data->>'{col_id}' {sql_op} ${len(args)}")
+            sql_op = _FILTER_OPS[op]
+            args.append(str(value).lower() if isinstance(value, bool) else str(value))
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                clauses.append(f"({cell})::numeric {sql_op} ${len(args)}::text::numeric")
+            else:
+                clauses.append(f"{cell} {sql_op} ${len(args)}")
     return clauses
 
 
@@ -635,19 +636,17 @@ async def list_rows(
         where_clauses.extend(row_filter_clauses(filters, valid_col_ids, args))
 
     where = " AND ".join(where_clauses)
-    idx = len(args) + 1
+    total_query = pool.fetchval(f"SELECT COUNT(*) FROM table_rows WHERE {where}", *args)
+    if limit == 0:
+        return [], await total_query
 
-    # Sort — validate sort_by against schema
+    # The count has no ORDER BY, so only bind a sort column for the page.
     order = "row_order ASC"
     if sort_by and sort_by in valid_col_ids:
         direction = "DESC" if sort_order == "desc" else "ASC"
-        order = f"data->>'{sort_by}' {direction}, row_order ASC"
+        order = f"data->>{bind_column(args, sort_by)} {direction}, row_order ASC"
 
-    total_query = pool.fetchval(f"SELECT COUNT(*) FROM table_rows WHERE {where}", *args)
-    if limit == 0:
-        total = await total_query
-        return [], total
-
+    idx = len(args) + 1
     rows_query = pool.fetch(
         f"SELECT id, table_id, data, row_order, created_by, updated_by, created_at, updated_at "
         f"FROM table_rows WHERE {where} ORDER BY {order} LIMIT ${idx} OFFSET ${idx + 1}",
@@ -754,20 +753,17 @@ async def search_rows(
     text_cols = [c for c in table["columns"] if c["type"] in ("text", "email", "url", "select")]
     if not text_cols:
         return [], 0
-    or_clauses = " OR ".join(f"data->>'{c['id']}' ILIKE $2" for c in text_cols)
+    args = [table_id, f"%{query}%"]
+    or_clauses = " OR ".join(f"data->>{bind_column(args, c['id'])} ILIKE $2" for c in text_cols)
     where = f"table_id = $1 AND ({or_clauses})"
-    like_val = f"%{query}%"
-    total_query = pool.fetchval(
-        f"SELECT COUNT(*) FROM table_rows WHERE {where}", table_id, like_val
-    )
+    total_query = pool.fetchval(f"SELECT COUNT(*) FROM table_rows WHERE {where}", *args)
     if limit == 0:
-        total = await total_query
-        return [], total
+        return [], await total_query
+    idx = len(args) + 1
     rows_query = pool.fetch(
         f"SELECT id, table_id, data, row_order, created_by, updated_by, created_at, updated_at "
-        f"FROM table_rows WHERE {where} ORDER BY row_order ASC LIMIT $3 OFFSET $4",
-        table_id,
-        like_val,
+        f"FROM table_rows WHERE {where} ORDER BY row_order ASC LIMIT ${idx} OFFSET ${idx + 1}",
+        *args,
         limit,
         offset,
     )
@@ -784,74 +780,33 @@ async def summarize_rows(
     table = await get_table_metadata(table_id)
     if not table:
         return {}
-    # Get total count (reuse existing logic)
-    total = await count_rows(table_id, filters=filters)
-    summaries: dict = {"total_rows": total, "columns": {}}
-    # For each number column, compute aggregates
-    num_cols = [c for c in table["columns"] if c["type"] == "number"]
-    if num_cols and total > 0:
-        # Build a single query that computes all aggregates
-        agg_parts = []
-        for c in num_cols:
-            cid = c["id"]
-            agg_parts.append(
-                f"COUNT(CASE WHEN data->>'{cid}' IS NOT NULL AND data->>'{cid}' != '' THEN 1 END) AS \"{cid}_count\", "
-                f"SUM((data->>'{cid}')::numeric) AS \"{cid}_sum\", "
-                f"AVG((data->>'{cid}')::numeric) AS \"{cid}_avg\", "
-                f"MIN((data->>'{cid}')::numeric) AS \"{cid}_min\", "
-                f"MAX((data->>'{cid}')::numeric) AS \"{cid}_max\""
-            )
-        select_clause = ", ".join(agg_parts)
-        # Build WHERE from filters
-        where_clauses = ["table_id = $1"]
-        args: list = [table_id]
-        idx = 2
-        valid_col_ids = {c["id"] for c in table["columns"]}
-        if filters:
-            for f in filters:
-                col_id = f.get("column_id", "")
-                op = f.get("op", "eq")
-                value = f.get("value")
-                if col_id not in valid_col_ids:
-                    continue
-                if op == "contains":
-                    where_clauses.append(f"data->>'{col_id}' ILIKE ${idx}")
-                    args.append(f"%{value}%")
-                    idx += 1
-                elif op in _FILTER_OPS:
-                    sql_op = _FILTER_OPS[op]
-                    if isinstance(value, (int, float)):
-                        where_clauses.append(f"(data->>'{col_id}')::numeric {sql_op} ${idx}")
-                    else:
-                        where_clauses.append(f"data->>'{col_id}' {sql_op} ${idx}")
-                    args.append(str(value) if not isinstance(value, str) else value)
-                    idx += 1
-        where = " AND ".join(where_clauses)
-        row = await pool.fetchrow(f"SELECT {select_clause} FROM table_rows WHERE {where}", *args)
-        if row:
-            for c in num_cols:
-                cid = c["id"]
-                summaries["columns"][cid] = {
-                    "name": c["name"],
-                    "filled": row[f"{cid}_count"],
-                    "sum": float(row[f"{cid}_sum"]) if row[f"{cid}_sum"] is not None else None,
-                    "avg": (
-                        round(float(row[f"{cid}_avg"]), 2)
-                        if row[f"{cid}_avg"] is not None
-                        else None
-                    ),
-                    "min": float(row[f"{cid}_min"]) if row[f"{cid}_min"] is not None else None,
-                    "max": float(row[f"{cid}_max"]) if row[f"{cid}_max"] is not None else None,
-                }
-    # For non-number columns, just count non-empty values
-    for c in table["columns"]:
-        if c["id"] not in summaries["columns"]:
-            cid = c["id"]
-            filled = await pool.fetchval(
-                f"SELECT COUNT(*) FROM table_rows WHERE table_id = $1 AND data->>'{cid}' IS NOT NULL AND data->>'{cid}' != ''",
-                table_id,
-            )
-            summaries["columns"][cid] = {"name": c["name"], "filled": filled}
+    columns = table["columns"]
+    valid_ids = {c["id"] for c in columns}
+    args: list = [table_id]
+    clauses = ["table_id = $1", *row_filter_clauses(filters or [], valid_ids, args)]
+    where = " AND ".join(clauses)
+
+    # Only generated indexes appear in aliases. All values, including JSON
+    # keys, are bound. Apply the same filters to every column and the total.
+    parts = ["COUNT(*) AS total"]
+    for i, column in enumerate(columns):
+        cell = f"NULLIF(data->>{bind_column(args, column['id'])}, '')"
+        parts.append(f"COUNT({cell}) AS filled_{i}")
+        if column["type"] == "number":
+            for agg in ("sum", "avg", "min", "max"):
+                parts.append(f"{agg}({cell}::numeric) AS {agg}_{i}")
+
+    row = await pool.fetchrow(f"SELECT {', '.join(parts)} FROM table_rows WHERE {where}", *args)
+    summaries: dict = {"total_rows": row["total"], "columns": {}}
+    for i, column in enumerate(columns):
+        stats = {"name": column["name"], "filled": row[f"filled_{i}"]}
+        if column["type"] == "number" and row["total"]:
+            for agg in ("sum", "avg", "min", "max"):
+                value = row[f"{agg}_{i}"]
+                stats[agg] = float(value) if value is not None else None
+            if stats["avg"] is not None:
+                stats["avg"] = round(stats["avg"], 2)
+        summaries["columns"][column["id"]] = stats
     return summaries
 
 

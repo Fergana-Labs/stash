@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from stashvfs import MountError
 
-from ..auth import get_current_user
+from ..auth import BROWSER_MARKER, get_current_user, resolve_bearer
 from ..services import (
     customer_wiki_search,
     end_user_service,
@@ -161,6 +161,8 @@ async def run_vfs(
     finding nothing exits 1. Callers read `stdout`/`stderr`, same as a shell.
     """
     authorization = request.headers.get("authorization")
+    if authorization == f"Bearer {BROWSER_MARKER}":
+        authorization = f"Bearer {resolve_bearer(request, BROWSER_MARKER)}"
     if not authorization:
         raise HTTPException(
             status_code=401,
@@ -209,6 +211,8 @@ async def resolve_path(
     for synthetic nodes like `_index.jsonl`). Chat citations deep-link
     through this."""
     authorization = request.headers.get("authorization")
+    if authorization == f"Bearer {BROWSER_MARKER}":
+        authorization = f"Bearer {resolve_bearer(request, BROWSER_MARKER)}"
     if not authorization:
         raise HTTPException(
             status_code=401,

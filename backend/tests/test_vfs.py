@@ -572,3 +572,19 @@ async def test_transcript_jsonl_is_the_escape_hatch_the_banner_names(
     resp = await _vfs(client, api_key, f'cat "{path}"')
 
     assert f"msg-{turns - 1}" in resp.json()["stdout"]
+
+
+async def test_browser_session_follows_nested_page_read(client: AsyncClient):
+    key, _ = await _register(client)
+    await _make_page(client, key, "Session", "nested page content")
+    origin = {"Sec-Fetch-Site": "same-origin"}
+    upgrade = await client.post("/api/v1/users/browser-session", headers={**origin, **_auth(key)})
+    assert upgrade.status_code == 200
+    response = await client.post(
+        "/api/v1/me/vfs",
+        json={"script": "cat '/files/Session.md'"},
+        headers={**origin, **_auth(upgrade.json()["session"])},
+    )
+    assert response.status_code == 200
+    assert "nested page content" in response.json()["stdout"]
+    assert key not in response.text

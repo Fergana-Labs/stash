@@ -7,6 +7,7 @@ from uuid import UUID
 import bcrypt
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.requests import HTTPConnection
 
 from .database import get_pool
 
@@ -66,6 +67,11 @@ def generate_api_key() -> str:
 
 
 def hash_api_key(key: str) -> str:
+    """Indexed lookup for 32 random bytes from generate_api_key.
+
+    Changing this digest would strand existing clients. User-chosen passwords
+    go through bcrypt in hash_password and never use the API key index.
+    """
     return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -178,6 +184,43 @@ async def _get_user_from_jwt(token: str) -> dict:
     return user
 
 
+# The browser sends this public marker instead of holding the API key in JS.
+# A cookie alone must never authenticate a request (including a WebSocket).
+BROWSER_MARKER = "browser-session"
+BROWSER_COOKIE = "stash_browser_key"
+
+
+def require_same_origin(connection: HTTPConnection) -> None:
+    from .config import settings
+
+    site = connection.headers.get("sec-fetch-site")
+    if site == "same-origin":
+        return
+    # Non-secure self-hosted origins may lack Fetch Metadata. Compare against
+    # the configured public origin, never a supplied Host / forwarded header.
+    if site is None:
+        origin = connection.headers.get("origin")
+        base = settings.PUBLIC_URL.rstrip("/")
+        if origin == base or (
+            origin is None and connection.headers.get("referer", "").startswith(base + "/")
+        ):
+            return
+    raise HTTPException(status_code=403, detail="Same-origin browser request required")
+
+
+def resolve_bearer(connection: HTTPConnection, token: str) -> str:
+    if token != BROWSER_MARKER:
+        return token
+
+    from .config import settings
+
+    require_same_origin(connection)
+    key = connection.cookies.get(BROWSER_COOKIE)
+    if settings.AUTH0_ENABLED or not key or not key.startswith(("st_", "mc_")):
+        raise HTTPException(status_code=401, detail="No browser session")
+    return key
+
+
 async def authenticate_token(token: str) -> dict:
     """Resolve a raw bearer token (st_ API key or Auth0 JWT) to a user.
 
@@ -248,7 +291,7 @@ async def get_current_user(
             detail="Missing Authorization header",
         )
 
-    user = await authenticate_token(credentials.credentials)
+    user = await authenticate_token(resolve_bearer(request, credentials.credentials))
     _enforce_key_access(user, request)
     _set_request_via(request, user)
     return user

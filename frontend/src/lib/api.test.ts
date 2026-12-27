@@ -1,14 +1,35 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { setToken, clearToken } from "./api";
+import { getToken, markBrowserSession, clearToken, upgradeBrowserSession } from "./api";
 
 describe("token management", () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it("setToken stores token in localStorage", () => {
-    setToken("test-token-123");
-    expect(localStorage.getItem("stash_token")).toBe("test-token-123");
+  it("only records session presence and never accepts a raw key", () => {
+    expect(() => markBrowserSession("st_old-server-key")).toThrow("Update the Stash server");
+    expect(localStorage.length).toBe(0);
+    markBrowserSession("browser-session");
+    expect(getToken()).toBe("browser-session");
+    expect(localStorage.getItem("stash_token")).toBeNull();
+    expect(localStorage.getItem("stash_browser_session")).toBe("active");
+    clearToken();
+    expect(getToken()).toBeNull();
+  });
+
+  it("upgrades a legacy sign-in once without storing or revoking the bearer", async () => {
+    localStorage.setItem("stash_token", "legacy-api-key");
+    expect(getToken()).toBeNull();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ session: "browser-session" }),
+    }));
+    await Promise.all([upgradeBrowserSession(), upgradeBrowserSession()]);
+    expect(localStorage.getItem("stash_token")).toBeNull();
+    expect(getToken()).toBe("browser-session");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/users/browser-session", {
+      method: "POST", headers: { Authorization: "Bearer legacy-api-key" },
+    });
+    vi.unstubAllGlobals();
   });
 
   it("clearToken removes token from localStorage", () => {
@@ -40,7 +61,7 @@ describe("apiFetch", () => {
 
   it("includes Authorization header when token is set", async () => {
     const { register } = await import("./api");
-    localStorage.setItem("stash_token", "my-token");
+    markBrowserSession("browser-session");
 
     const mockResponse = {
       ok: true,
@@ -55,7 +76,7 @@ describe("apiFetch", () => {
       "/api/v1/users/register",
       expect.objectContaining({
         headers: expect.objectContaining({
-          Authorization: "Bearer my-token",
+          Authorization: "Bearer browser-session",
         }),
       })
     );
@@ -63,7 +84,7 @@ describe("apiFetch", () => {
 
   it("throws on non-ok response with detail from body", async () => {
     const { getMe } = await import("./api");
-    localStorage.setItem("stash_token", "my-token");
+    markBrowserSession("browser-session");
 
     const mockResponse = {
       ok: false,
@@ -78,7 +99,7 @@ describe("apiFetch", () => {
 
   it("handles 204 No Content responses", async () => {
     const { deleteSource } = await import("./api");
-    localStorage.setItem("stash_token", "my-token");
+    markBrowserSession("browser-session");
 
     const mockResponse = {
       ok: true,
@@ -106,9 +127,9 @@ describe("managed Auth0 token handling", () => {
   });
 
   it("ignores stored API keys and uses the Auth0 access token", async () => {
-    const { getMe, getToken, setToken } = await import("./api");
+    const { getMe, getToken, markBrowserSession } = await import("./api");
     localStorage.setItem("stash_token", "legacy-api-key");
-    setToken("new-api-key");
+    markBrowserSession("browser-session");
 
     vi.mocked(fetch)
       .mockResolvedValueOnce({
@@ -221,11 +242,11 @@ describe("self-hosted agent key", () => {
     localStorage.clear();
   });
 
-  it("getAgentApiKey returns the stored browser key", async () => {
-    const { getAgentApiKey, setToken } = await import("./api");
-    setToken("self-hosted-key");
+  it("getAgentApiKey never hands the session marker to an agent", async () => {
+    const { getAgentApiKey, markBrowserSession } = await import("./api");
+    markBrowserSession("browser-session");
 
-    expect(getAgentApiKey()).toBe("self-hosted-key");
+    expect(getAgentApiKey()).toBeNull();
   });
 });
 

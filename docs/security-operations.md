@@ -25,6 +25,24 @@ or launch review:
 
 If any item is missing, do not claim high-trust managed readiness.
 
+## Browser sessions and request limits
+
+For password-based self-hosting, roll out the backend first. Serve the app and
+API from the same HTTPS origin and set `PUBLIC_URL` to that origin. Preserve
+`Sec-Fetch-Site`, `Origin`, `Authorization`, and cookies through the reverse
+proxy, including WebSocket upgrades. Verify that login survives a refresh,
+logout ends the session, and a second tab follows the change. Browser storage
+should contain only a presence flag for this login. The session cookie is
+HttpOnly, SameSite=Strict and scoped to `/api/v1`. Managed Auth0 is separate.
+
+The application emits `rate_limit_exceeded` with the HTTP method and route
+template when it handles a rate-limit rejection. Use the deployment's logs
+to confirm delivery, inspect 429 rates by route, and verify alert routing
+with a synthetic event in staging. Keep raw URLs, cookies, and authorization
+headers out of logs. The default application limiter runs per process. Check
+the edge limits and proxy client identity separately before relying on
+deployment-wide quotas. Record the alert recipient and last successful test.
+
 ## Secrets And Production Access
 
 Evidence to collect:
