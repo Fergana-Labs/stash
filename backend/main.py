@@ -27,7 +27,6 @@ from .routers import (
     batch,
     billing,
     bulk_export,
-    clips,
     curator_log,
     demo,
     developer,
@@ -132,8 +131,6 @@ app.include_router(tables.router)
 app.include_router(sql.router)
 app.include_router(files.me_router)
 app.include_router(files.canonical_router)
-app.include_router(clips.router)
-app.include_router(clips.imports_router)
 app.include_router(curator_log.router)
 app.include_router(mini_programs.router)
 app.include_router(batch.router)

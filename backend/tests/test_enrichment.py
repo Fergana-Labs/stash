@@ -56,14 +56,14 @@ def test_manifest_resolves_column_names_to_ids():
         {"id": "col_title", "name": "Title", "type": "text"},
         {"id": "col_topics", "name": "Topics", "type": "multiselect"},
     ]
-    resolved = mini_program_service.resolve(manifest, columns)
+    resolved = mini_program_service.resolve(manifest, {"id": "table-1", "columns": columns})
 
     assert resolved["detail"]["title"] == "col_title"
     assert resolved["detail"]["labels"] == "col_topics"
     # Summary/Site/URL aren't on this table, so no slot points at them.
     assert "body" not in resolved["detail"]
     assert resolved["enriched_columns"] == ["col_topics"]
-    assert resolved["empty_state"]["action"]["href"] == "/extension"
+    assert resolved["empty_state"]["action"]["href"] == "/tables/table-1"
 
 
 async def test_ensure_table_is_idempotent_under_concurrency(client: AsyncClient, pool):

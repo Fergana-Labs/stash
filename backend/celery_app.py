@@ -28,7 +28,6 @@ celery = Celery(
     backend=settings.REDIS_URL,
     include=[
         "backend.tasks.extraction",
-        "backend.tasks.clips",
         "backend.tasks.drive_extraction",
         "backend.tasks.embeddings",
         "backend.tasks.enrichment",
@@ -58,7 +57,6 @@ celery.conf.update(
     task_routes={
         "backend.tasks.extraction.extract_file_text": {"queue": "heavy"},
         "backend.tasks.drive_extraction.extract_drive_document": {"queue": "heavy"},
-        "backend.tasks.clips.process_url_imports": {"queue": "heavy"},
         "backend.tasks.sources.sync_source": {"queue": "sync"},
         "backend.exports.pdf.export_pdf": {"queue": "heavy"},
         "backend.exports.pptx.export_pptx": {"queue": "heavy"},
@@ -106,12 +104,6 @@ celery.conf.update(
         },
         "extraction-enqueue-pending": {
             "task": "backend.tasks.extraction.enqueue_pending",
-            "schedule": 60.0,
-        },
-        "clips-enqueue-pending-url-imports": {
-            "task": "backend.tasks.clips.enqueue_pending_url_imports",
-            # The import dispatcher is windowed (see tasks/clips.py); a fast
-            # sweep is what keeps the window topped up during bulk imports.
             "schedule": 60.0,
         },
         "drive-extraction-enqueue-pending": {

@@ -1,110 +1,13 @@
-"""Archived X (Twitter) saves and tweet fetching.
+"""Archived X saves remain readable."""
 
-The X saves integration is retired: nothing syncs any more, but the saves it
-archived stay readable. Tweet fetching survives for web clips of x.com status
-URLs (tweet_fetch).
-"""
-
-from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
 
-from backend.config import settings
-from backend.services import source_service, tweet_fetch
+from backend.services import source_service
 
 from .conftest import unique_name
-
-_THREAD_ROOT = {
-    "id": "500",
-    "text": "thread: why agents need memory 1/",
-    "author": {"userName": "me"},
-    "createdAt": "Wed Jul 01 12:00:00 +0000 2025",
-    "conversationId": "500",
-    "replyCount": 12,
-}
-
-
-class _FakeResponse:
-    def __init__(self, payload: dict):
-        self._payload = payload
-
-    def raise_for_status(self):
-        pass
-
-    def json(self):
-        return self._payload
-
-
-class _FakeApi:
-    """twitterapi.io tweet-by-id and thread-context lookups."""
-
-    thread_tweets: list = []
-
-    def __init__(self, **kwargs):
-        pass
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return False
-
-    async def get(self, url, params=None):
-        if url == tweet_fetch.TAPI_TWEETS_URL:
-            assert params["tweet_ids"] == "500"
-            return _FakeResponse({"tweets": [_THREAD_ROOT]})
-        if url == tweet_fetch.TAPI_THREAD_URL:
-            return _FakeResponse({"tweets": type(self).thread_tweets, "has_next_page": False})
-        raise AssertionError(f"unexpected URL {url}")
-
-
-@pytest.mark.asyncio
-async def test_fetch_tweet_markdown_renders_the_whole_author_chain(monkeypatch) -> None:
-    # Thread context mixes the author's continuation with a stranger's reply;
-    # only the author's connected chain belongs in the clip.
-    _FakeApi.thread_tweets = [
-        {
-            "id": "501",
-            "text": "it compounds 2/",
-            "author": {"userName": "me"},
-            "createdAt": "Wed Jul 01 12:01:00 +0000 2025",
-            "inReplyToId": "500",
-        },
-        {
-            "id": "601",
-            "text": "wrong take",
-            "author": {"userName": "stranger"},
-            "createdAt": "Wed Jul 01 12:02:00 +0000 2025",
-            "inReplyToId": "500",
-        },
-        {
-            "id": "502",
-            "text": "ship it 3/",
-            "author": {"userName": "me"},
-            "createdAt": "Wed Jul 01 12:03:00 +0000 2025",
-            "inReplyToId": "501",
-        },
-    ]
-    monkeypatch.setattr(settings, "TWITTERAPI_IO_KEY", "tapi-key")
-    monkeypatch.setattr(tweet_fetch, "httpx", SimpleNamespace(AsyncClient=_FakeApi))
-
-    tweet = await tweet_fetch.fetch_tweet_markdown("500")
-
-    assert tweet["title"] == "@me - 2025-07-01"
-    content = tweet["markdown"]
-    assert content.startswith("thread: why agents need memory 1/")
-    assert "## Thread by @me (3 posts)" in content
-    assert content.index("it compounds 2/") < content.index("ship it 3/")
-    assert "wrong take" not in content
-
-
-@pytest.mark.asyncio
-async def test_fetch_tweet_markdown_requires_the_api_key(monkeypatch) -> None:
-    monkeypatch.setattr(settings, "TWITTERAPI_IO_KEY", None)
-    with pytest.raises(RuntimeError, match="TWITTERAPI_IO_KEY"):
-        await tweet_fetch.fetch_tweet_markdown("500")
 
 
 async def _register(client: AsyncClient) -> tuple[dict, str]:

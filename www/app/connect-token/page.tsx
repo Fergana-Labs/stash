@@ -77,8 +77,7 @@ export default async function ConnectTokenPage({
     (session.user?.email as string | undefined) ||
     "your account";
 
-  // The connecting client names itself via ?device= (the CLI sends the
-  // hostname, the Chrome extension sends "Chrome extension").
+  // The CLI sends its hostname via ?device=.
   const deviceLabel = device?.trim() || "the Stash CLI";
 
   return (
