@@ -115,6 +115,13 @@ def parse_auth0_domain(enabled: bool) -> str | None:
     return value
 
 
+def parse_auth0_accept_rs256(enabled: bool, signing_secret: str | None) -> bool:
+    accept = os.getenv("AUTH0_ACCEPT_RS256", "true").lower() == "true"
+    if enabled and not accept and not signing_secret:
+        raise RuntimeError("AUTH0_API_SIGNING_SECRET must be set when AUTH0_ACCEPT_RS256=false")
+    return accept
+
+
 def parse_s3_setting(name: str, managed_auth_enabled: bool) -> str | None:
     value = os.getenv(name)
     if managed_auth_enabled and not value:
@@ -185,6 +192,10 @@ class Settings:
     AUTH0_AUDIENCE: str | None = parse_required_when_enabled(
         "AUTH0_AUDIENCE", AUTH0_ENABLED, "AUTH0_ENABLED"
     )
+    # Signing secret of the Auth0 API, for access tokens signed with HS256.
+    AUTH0_API_SIGNING_SECRET: str | None = parse_optional_secret("AUTH0_API_SIGNING_SECRET")
+    # RS256 access tokens are accepted until this is set to false.
+    AUTH0_ACCEPT_RS256: bool = parse_auth0_accept_rs256(AUTH0_ENABLED, AUTH0_API_SIGNING_SECRET)
 
     # --- Email (Postmark) ---
     POSTMARK_SERVER_TOKEN: str | None = os.getenv("POSTMARK_SERVER_TOKEN")
