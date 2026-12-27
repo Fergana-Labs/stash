@@ -5,6 +5,10 @@ everything before it is captured in git history (`git log`), not here.
 
 ## Unreleased
 
+- X status links stopped saving as web clips after TwitterAPI.io shut down.
+  Server operators can restore clips by setting `X_CLIP_PROVIDER=blipbird`
+  and a separate `BLIPBIRD_API_KEY`, then restarting. Existing saves are unchanged.
+
 - Developer wiki curation keeps up with busy accounts. A curator on a paid or
   enterprise account now keeps making passes until it has read everything
   waiting, so a large backlog clears in one run. Before, it stopped after 8

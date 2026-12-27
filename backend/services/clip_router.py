@@ -60,7 +60,7 @@ class YouTubeTranscriptPage:
 
 class XThreadPage:
     """x.com/twitter.com status pages are JS shells — the tweet (and its
-    thread) comes from the twitterapi.io scraper instead."""
+    thread) comes from the configured X read API instead."""
 
     _HOSTS = {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
     _STATUS_PATH = re.compile(r"^/(?:[^/]+)/status(?:es)?/(?P<id>\d+)")
