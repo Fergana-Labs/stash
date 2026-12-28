@@ -26,6 +26,19 @@ async def _register(client: AsyncClient) -> tuple[str, dict]:
     return body["api_key"], body
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retired_format", ["pptx", "gslides"])
+async def test_export_rejects_retired_formats(client: AsyncClient, retired_format: str):
+    api_key, user = await _register(client)
+    response = await client.post(
+        f"/api/v1/pages/{user['id']}/export",
+        json={"format": retired_format},
+        headers=_auth(api_key),
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "format"]
+
+
 def _mock_success_result(monkeypatch: pytest.MonkeyPatch, result: dict) -> list[str]:
     calls = []
 
