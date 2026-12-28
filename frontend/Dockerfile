@@ -1,8 +1,13 @@
 # syntax=docker/dockerfile:1.7
 # ---------- Stage 1: Install dependencies ----------
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
 
 WORKDIR /app
+
+# Node 24 bundles npm 11, whose `npm ci` rejects the "sharp" override in
+# package.json ("Missing: sharp@ from lock file"). Stay on npm 10 until that
+# override is replaced.
+RUN npm install -g npm@10 --no-audit --fund=false
 
 COPY package.json package-lock.json ./
 # Cache npm's package tarballs across builds. This survives layer-cache
@@ -12,7 +17,7 @@ RUN --mount=type=cache,target=/root/.npm,sharing=locked \
     npm ci --legacy-peer-deps --prefer-offline --no-audit --fund=false
 
 # ---------- Stage 2: Build the application ----------
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 WORKDIR /app
 
@@ -41,12 +46,16 @@ RUN --mount=type=cache,target=/app/.next/cache,sharing=locked \
     npm run build
 
 # ---------- Stage 3: Production runner ----------
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+
+# Outbound TLS from this image must offer post-quantum key exchange
+# (X25519MLKEM768). That needs OpenSSL 3.5 or newer; Node 20 bundled 3.0.
+RUN node -e "const [a, b] = process.versions.openssl.split('.').map(Number); if (a < 3 || (a === 3 && b < 5)) { console.error('OpenSSL ' + process.versions.openssl + ' cannot do ML-KEM key exchange'); process.exit(1); }"
 
 # Create non-root user
 RUN addgroup --system --gid 1001 nodejs && \
