@@ -1,4 +1,4 @@
-"""Fetch one tweet as markdown via twitterapi.io.
+"""Fetch one tweet as markdown via Xanguard (or any TwitterAPI.io-compatible API).
 
 The fetch behind web clips of x.com status URLs: the full tweet text, the
 author's whole thread, and the reply's direct parent for context.
@@ -7,6 +7,7 @@ author's whole thread, and the reply's direct parent for context.
 from __future__ import annotations
 
 import logging
+import os
 from datetime import UTC, datetime
 
 import httpx
@@ -15,8 +16,10 @@ from ..config import settings
 
 logger = logging.getLogger(__name__)
 
-TAPI_TWEETS_URL = "https://api.twitterapi.io/twitter/tweets"
-TAPI_THREAD_URL = "https://api.twitterapi.io/twitter/tweet/thread_context"
+DEFAULT_TAPI_BASE_URL = "https://api.xanguard.tech"
+TAPI_BASE_URL = (os.getenv("X_API_BASE_URL") or DEFAULT_TAPI_BASE_URL).rstrip("/")
+TAPI_TWEETS_URL = f"{TAPI_BASE_URL}/twitter/tweets"
+TAPI_THREAD_URL = f"{TAPI_BASE_URL}/twitter/tweet/thread_context"
 TAPI_TIMEOUT = 60
 MAX_MEDIA_PER_TWEET = 4
 # Thread context pages fetched per tweet. A page carries the ancestors plus a
@@ -34,10 +37,11 @@ async def fetch_tweet_markdown(tweet_id: str) -> dict:
     """One tweet rendered as markdown, with its author thread and reply
     parent — the standalone fetch behind web clips of x.com status URLs.
     No user_source or media archiving involved. Returns {title, markdown}."""
-    if not settings.TWITTERAPI_IO_KEY:
-        raise RuntimeError("TWITTERAPI_IO_KEY is not set")
+    api_key = os.getenv("XANGUARD_API_KEY") or settings.TWITTERAPI_IO_KEY
+    if not api_key:
+        raise RuntimeError("Neither XANGUARD_API_KEY nor TWITTERAPI_IO_KEY is set")
     async with httpx.AsyncClient(
-        timeout=TAPI_TIMEOUT, headers={"X-API-Key": settings.TWITTERAPI_IO_KEY}
+        timeout=TAPI_TIMEOUT, headers={"X-API-Key": api_key}
     ) as client:
         tweet = await _fetch_tweet(client, tweet_id)
         thread = [tweet]
